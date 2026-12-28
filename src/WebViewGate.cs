@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using Microsoft.Win32;
 using UnityEngine;
@@ -104,7 +106,7 @@ namespace WebsiteMOTD
             _notified = false;
             _userForcedOn = false;
 
-            if (Plugin.IsDedicatedServer())
+            if (Plugin.IsHeadless())
             {
                 _platformOk = false;
                 _envReason = "dedicated server (no renderer)";
@@ -147,7 +149,7 @@ namespace WebsiteMOTD
 
             // Clear the sentinel on a normal quit so the next launch starts clean.
             // (A hard crash never reaches this — which is exactly how we detect it.)
-            Application.quitting += MarkCleanShutdown;
+            Application.quitting += OnApplicationQuitting;
 
             Plugin.Log("WebViewGate: allowed=" + Allowed
                 + (Allowed ? "" : " (" + DisabledReason + ")")
@@ -169,8 +171,78 @@ namespace WebsiteMOTD
             _initStartedThisSession = true;
             if (_flagWritten) return;
             _flagWritten = true;
-            try { File.WriteAllText(FlagPath(), "1"); }
+            try { File.WriteAllText(FlagPath(), ProcessIdentity()); }
             catch (Exception ex) { Plugin.LogError("WebViewGate: couldn't write crash sentinel: " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Identity of the process that owns the sentinel: "pid|processStartTicks".
+        ///
+        /// The start time is what makes this trustworthy — Windows recycles pids
+        /// freely, so a bare pid would eventually match some unrelated process.
+        /// </summary>
+        private static string ProcessIdentity()
+        {
+            try
+            {
+                var p = Process.GetCurrentProcess();
+                return p.Id.ToString(CultureInfo.InvariantCulture) + "|"
+                     + p.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return "unknown";
+            }
+        }
+
+        /// <summary>
+        /// True when the recorded identity belongs to a process that is still
+        /// running — i.e. the sentinel has a live owner and emphatically does not
+        /// represent a crash.
+        /// </summary>
+        private static bool IdentityIsLive(string identity)
+        {
+            if (string.IsNullOrEmpty(identity)) return false;
+            int bar = identity.IndexOf('|');
+            if (bar <= 0) return false;
+
+            int pid;
+            long startTicks;
+            if (!int.TryParse(identity.Substring(0, bar), NumberStyles.Integer, CultureInfo.InvariantCulture, out pid))
+                return false;
+            if (!long.TryParse(identity.Substring(bar + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out startTicks))
+                return false;
+
+            try
+            {
+                // Windows keeps an ended process around while anyone still has a handle to
+                // it, and it can be found by its pid until then.
+                using (var p = Process.GetProcessById(pid))
+                    return !p.HasExited && p.StartTime.ToUniversalTime().Ticks == startTicks;
+            }
+            catch
+            {
+                return false;   // no such process (or we can't inspect it) → not live
+            }
+        }
+
+        /// <summary>
+        /// Quit handler. Tears the native WebViews down FIRST, then clears the
+        /// sentinel.
+        ///
+        /// Ordering matters: <c>Application.quitting</c> fires before OnDestroy, so
+        /// clearing the sentinel here and letting the native teardown happen
+        /// afterwards meant a crash inside that teardown — releasing WebView2 COM
+        /// objects while a page is still loading is one of the most crash-prone
+        /// steps we have — looked like a clean shutdown, and safe mode never
+        /// engaged. Destroying the WebViews while the sentinel is still on disk
+        /// means a teardown crash is correctly attributed on the next launch.
+        /// </summary>
+        private static void OnApplicationQuitting()
+        {
+            try { MOTDUI.Hide(); } catch (Exception ex) { Plugin.LogError("WebViewGate: overlay teardown on quit threw: " + ex.Message); }
+            try { MOTDWorldScreen.DestroyScreens(); } catch (Exception ex) { Plugin.LogError("WebViewGate: world-screen teardown on quit threw: " + ex.Message); }
+            MarkCleanShutdown();
         }
 
         /// <summary>
@@ -180,7 +252,19 @@ namespace WebsiteMOTD
         /// </summary>
         public static void MarkCleanShutdown()
         {
-            try { if (File.Exists(FlagPath())) File.Delete(FlagPath()); }
+            // Only clear a sentinel this process owns. Another running game
+            // instance's live sentinel is not ours to delete — removing it would
+            // hide a genuine crash of that instance.
+            try
+            {
+                string flag = FlagPath();
+                if (File.Exists(flag))
+                {
+                    string owner = File.ReadAllText(flag).Trim();
+                    if (owner == ProcessIdentity() || !IdentityIsLive(owner))
+                        File.Delete(flag);
+                }
+            }
             catch (Exception ex) { Plugin.LogError("WebViewGate: couldn't clear crash sentinel: " + ex.Message); }
             _flagWritten = false;
 
@@ -196,7 +280,7 @@ namespace WebsiteMOTD
         {
             if (!_initialized) return;
             MarkCleanShutdown();
-            Application.quitting -= MarkCleanShutdown;
+            Application.quitting -= OnApplicationQuitting;
             _initialized = false;
             _initStartedThisSession = false;
             _notified = false;
@@ -252,7 +336,7 @@ namespace WebsiteMOTD
                 MOTDWebView.ResetPreloadForRetry();
                 try { Plugin.RefreshWorldScreens(); } catch { }
                 Plugin.LocalChat(Allowed
-                    ? "In-game browser turned ON. Open a page (F2 or /web) to use it."
+                    ? "In-game browser turned ON. Open a page (Ctrl+F2 or /web) to use it."
                     : "In-game browser enabled, but still unavailable: " + DisabledReason);
                 return;
             }
@@ -277,10 +361,47 @@ namespace WebsiteMOTD
         private static void DetectPriorCrash()
         {
             string flag = FlagPath();
-            bool crashed;
-            try { crashed = File.Exists(flag); }
-            catch { crashed = false; }
-            if (!crashed) return;
+            string owner;
+            try
+            {
+                if (!File.Exists(flag)) return;
+                owner = File.ReadAllText(flag).Trim();
+            }
+            catch { return; }
+
+            // The sentinel only means "a crash" if nobody is still using it.
+            //
+            // Without an owner stamp this produced confident false positives that
+            // disabled the browser for people who never crashed. Two ways in:
+            //   * Two copies of the mod loaded at once (a Workshop subscription
+            //     alongside a manual Plugins install). They are separate
+            //     assemblies with separate statics, so the second one's
+            //     Initialize() runs while the FIRST one has a live WebView and a
+            //     freshly written sentinel — and reads it as last session's crash.
+            //   * A second game instance, or a mod-manager enable/disable cycle.
+            // Either way two launches reached MaxCrashesBeforePersistentDisable and
+            // turned the in-game browser off for good.
+            if (owner == ProcessIdentity())
+            {
+                Plugin.Log("WebViewGate: crash sentinel belongs to this same process "
+                    + "(another copy of the mod is loaded, or the plugin was re-enabled) — not a crash.");
+                return;   // leave it: the owner still needs it
+            }
+            if (IdentityIsLive(owner))
+            {
+                Plugin.Log("WebViewGate: crash sentinel is owned by a running process (" + owner
+                    + ") — another game instance is using the WebView, not a crash.");
+                return;   // leave it: the owner still needs it
+            }
+            if (owner != "unknown" && owner.IndexOf('|') <= 0)
+            {
+                // Pre-stamp sentinel left by an older build. We cannot tell whether
+                // it was a crash or a live owner, and guessing "crash" is what
+                // caused the false disables — so consume it and start clean.
+                try { File.Delete(flag); } catch { }
+                Plugin.Log("WebViewGate: found an unstamped crash sentinel from an older build — ignoring it once.");
+                return;
+            }
 
             try { File.Delete(flag); } catch { } // consume it
 
@@ -332,13 +453,17 @@ namespace WebsiteMOTD
         /// <summary>
         /// True if a fixed-version WebView2 runtime is bundled next to the mod
         /// (it ships <c>msedgewebview2.exe</c> in a runtime folder). Checked shallowly
-        /// — the DLL dir + native\x64 and their immediate subdirectories — so the
-        /// bundled uBlock extension tree isn't walked.
+        /// — the DLL dir and the mod's own folder, native\x64 in each, and their
+        /// immediate subdirectories — so the bundled uBlock extension tree isn't walked.
         /// </summary>
         private static bool FixedRuntimePresent()
         {
-            string dllDir = Path.GetDirectoryName(typeof(WebViewGate).Assembly.Location) ?? "";
-            foreach (var root in new[] { Path.Combine(dllDir, "native", "x64"), dllDir })
+            string dllDir = PuckCompat.AssemblyDir, modRoot = PuckCompat.ModRootDir;
+            foreach (var root in new[]
+            {
+                Path.Combine(dllDir, "native", "x64"), dllDir,
+                Path.Combine(modRoot, "native", "x64"), modRoot,
+            })
             {
                 if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
                 if (File.Exists(Path.Combine(root, "msedgewebview2.exe"))) return true;

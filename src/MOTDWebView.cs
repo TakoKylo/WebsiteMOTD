@@ -82,6 +82,10 @@ namespace WebsiteMOTD
         [DllImport("WebView")]
         private static extern void _CWebViewPlugin_Render(IntPtr instance, IntPtr textureBuffer);
         [DllImport("WebView")]
+        private static extern int _CWebViewPlugin_RenderInto(IntPtr instance, IntPtr buffer, int bufferLen, out int outW, out int outH);
+        [DllImport("WebView")]
+        private static extern bool _CWebViewPlugin_IsHealthy(IntPtr instance);
+        [DllImport("WebView")]
         private static extern string _CWebViewPlugin_GetMessage(IntPtr instance);
         [DllImport("WebView")]
         private static extern ulong _CWebViewPlugin_BitmapGeneration(IntPtr instance);
@@ -98,6 +102,23 @@ namespace WebsiteMOTD
         private int _viewHeight;
         private ulong _lastBitmapGen;   // skip texture upload when bitmap hasn't changed
         private float _lastInteractTime; // Unity time of last mouse/key input
+
+        // ─── Native death / frozen-frame fallback ───────────────────
+        // When the native side dies (WebView2 browser process gone, or an SEH
+        // fault caught inside the plugin) we stop calling into it entirely and
+        // leave the last successfully captured frame on screen. The page stops
+        // being interactive, but it stays *visible* — a still image of where the
+        // user was, instead of a black rectangle or a dead game.
+        private bool _nativeDead;
+        private static bool _isHealthySupported = true;   // false → DLL predates the export
+        private static bool _renderIntoSupported = true;  // false → DLL predates the export
+
+        /// <summary>
+        /// True once the native WebView has died and the overlay is showing a
+        /// frozen last frame. Callers can use this to offer a reload or to fall
+        /// back to the Steam overlay.
+        /// </summary>
+        public bool IsFrozen => _nativeDead;
 
         private VisualElement _targetElement;
 
@@ -148,7 +169,7 @@ namespace WebsiteMOTD
         /// Try to load a bundled browser extension into the given WebView's profile.
         /// First call per process actually dispatches; subsequent calls are no-ops
         /// because the extension persists profile-wide and we don't want repeated
-        /// log noise. The extension folder is resolved relative to the mod DLL:
+        /// log noise. The extension folder is resolved relative to the mod folder:
         /// <c>native/x64/extensions/&lt;subfolder&gt;</c>. Returns true if a load was
         /// attempted, false if no extension folder was found (degrades gracefully
         /// — the JS-only ad-block still runs).
@@ -176,8 +197,7 @@ namespace WebsiteMOTD
 
             try
             {
-                string dllDir = Path.GetDirectoryName(typeof(MOTDWebView).Assembly.Location) ?? "";
-                string extRoot = Path.Combine(dllDir, "native", "x64", "extensions");
+                string extRoot = PuckCompat.ResolveModPath("native", "x64", "extensions");
                 if (!Directory.Exists(extRoot))
                 {
                     Plugin.Log("No extensions directory at " + extRoot + " — ad-block stays in JS-only mode.");
@@ -213,6 +233,27 @@ namespace WebsiteMOTD
                 Plugin.LogError("TryLoadBundledExtensions failed: " + ex.Message);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Stop or resume capturing the page, for while the overlay is minimised. Every
+        /// capture is a full-frame encode, decode and upload, and nobody sees it then.
+        ///
+        /// Only the capture stops. The page keeps running, with its sound, and its
+        /// messages keep arriving, so a video goes on playing during a match.
+        ///
+        /// Hiding also takes the keyboard away from the page. It would otherwise still
+        /// receive whatever the player types in the game.
+        /// </summary>
+        public void SetVisible(bool visible)
+        {
+            _visible = visible;
+            if (visible)
+            {
+                _lastInteractTime = Time.unscaledTime; // catch up at full speed
+                _consecutiveStaticChecks = 0;
+            }
+            else _hasFocus = false;
         }
 
         public Texture2D Texture => _texture;
@@ -256,8 +297,9 @@ namespace WebsiteMOTD
             // Try multiple paths where the mod might ship the DLL
             string[] searchPaths = new[]
             {
-                // Next to the mod DLL (e.g. Mods/WebsiteMOTD/native/x64/)
-                Path.Combine(Path.GetDirectoryName(typeof(MOTDWebView).Assembly.Location) ?? "", "native", "x64", "WebView.dll"),
+                // In the mod folder (e.g. Plugins/WebsiteMOTD/native/x64/), or next to the
+                // mod DLL when that is in a B<build> folder with a native/ of its own
+                PuckCompat.ResolveModPath("native", "x64", "WebView.dll"),
                 // Game root Plugins folder
                 Path.Combine(Application.dataPath, "Plugins", "x64", "WebView.dll"),
                 // Game root
@@ -332,6 +374,16 @@ namespace WebsiteMOTD
             wv._onJS = onJS;
 
             wv.InitWebView();
+            if (wv._webView == IntPtr.Zero)
+            {
+                // Native bring-up failed — no WebView2 runtime, creation timed
+                // out, or the user-data folder is locked by another instance.
+                // Returning a live component with a null native handle made the
+                // caller commit to WebView mode and then render nothing forever;
+                // report the failure so it can fall back to the Steam overlay.
+                Destroy(go);
+                return null;
+            }
             wv.SetupInputHandlers();
 
             return wv;
@@ -665,6 +717,22 @@ namespace WebsiteMOTD
         {
             if (_webView == IntPtr.Zero) return;
 
+            // Native health gate. Once the plugin reports the instance is no
+            // longer usable — the WebView2 browser process died (the Evergreen
+            // runtime updating under a running game is the common Windows 11
+            // case), or the plugin caught a hardware fault — every further
+            // native call is at best pointless and at worst another crash. Stop
+            // driving it and freeze on the last good frame.
+            if (!_nativeDead && !CheckNativeHealth())
+            {
+                _nativeDead = true;
+                Plugin.LogError("WebView native instance died — freezing on the last captured frame. "
+                    + "Press ESC and reopen, or use /motd webview off to fall back to the Steam overlay.");
+                _onError?.Invoke("NativeDead");
+                return;
+            }
+            if (_nativeDead) return;   // texture stays bound; nothing more to do
+
             // Poll keyboard for special keys
             PollKeyboard();
 
@@ -757,9 +825,108 @@ namespace WebsiteMOTD
                 }
             }
 
-            int w = _CWebViewPlugin_BitmapWidth(_webView);
-            int h = _CWebViewPlugin_BitmapHeight(_webView);
-            if (w <= 0 || h <= 0) return;
+            CaptureFrame();
+        }
+
+        /// <summary>
+        /// Poll the native health flag. Degrades to the old behaviour (assume
+        /// healthy) on a DLL that predates the export, so a stale WebView.dll
+        /// keeps working exactly as it did rather than freezing immediately.
+        /// </summary>
+        private bool CheckNativeHealth()
+        {
+            if (!_isHealthySupported) return true;
+            try { return _CWebViewPlugin_IsHealthy(_webView); }
+            catch (EntryPointNotFoundException)
+            {
+                _isHealthySupported = false;
+                Plugin.Log("WebView.dll predates _CWebViewPlugin_IsHealthy — frozen-frame fallback disabled "
+                    + "(rebuild the native plugin to enable it).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.LogError("WebView health check threw: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Copy the current native frame into the texture.
+        ///
+        /// Uses <c>_CWebViewPlugin_RenderInto</c>, which reports the frame size and
+        /// copies the pixels under a single native lock and never writes more than
+        /// <c>bufferLen</c> bytes. The old path asked for the width and the height in
+        /// two separate locked calls, sized a managed byte[] from the answer, and then
+        /// asked native to copy "the current frame" into it — so a capture landing in
+        /// between (a resize, the resolution slider, a page going fullscreen) produced
+        /// a frame larger than the buffer and overran the pinned managed array. That
+        /// corrupts the GC heap, which then crashes somewhere unrelated, later, and
+        /// looks like a random hard crash. MOTDWorldScreen already used the bounded
+        /// call; the overlay never got migrated.
+        /// </summary>
+        private void CaptureFrame()
+        {
+            // Size the staging buffer from the viewport we asked native for, and
+            // grow it on demand if the reported frame turns out bigger (DPI
+            // scaling can make the capture larger than the requested rect).
+            int want = Mathf.Max(4, _viewWidth) * Mathf.Max(4, _viewHeight) * 4;
+            if (_textureDataBuffer == null || _textureDataBuffer.Length < want)
+                _textureDataBuffer = new byte[want];
+
+            int w = 0, h = 0, copied = 0;
+            var gch = GCHandle.Alloc(_textureDataBuffer, GCHandleType.Pinned);
+            try
+            {
+                IntPtr ptr = gch.AddrOfPinnedObject();
+                if (_renderIntoSupported)
+                {
+                    try
+                    {
+                        copied = _CWebViewPlugin_RenderInto(_webView, ptr, _textureDataBuffer.Length, out w, out h);
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                        _renderIntoSupported = false;
+                        Plugin.LogError("WebView.dll predates _CWebViewPlugin_RenderInto — falling back to the "
+                            + "unbounded copy. Rebuild the native plugin: the fallback can overrun the frame buffer "
+                            + "when the view is resized mid-capture.");
+                    }
+                }
+
+                if (!_renderIntoSupported)
+                {
+                    // Legacy DLL. Clamp as hard as we can from this side: only
+                    // copy when the reported size fits the buffer we hold.
+                    w = _CWebViewPlugin_BitmapWidth(_webView);
+                    h = _CWebViewPlugin_BitmapHeight(_webView);
+                    if (w <= 0 || h <= 0) return;
+                    int legacyNeed = w * h * 4;
+                    if (legacyNeed > _textureDataBuffer.Length)
+                    {
+                        _textureDataBuffer = new byte[legacyNeed];
+                        return;   // pick it up next frame with a correctly sized buffer
+                    }
+                    _CWebViewPlugin_Render(_webView, ptr);
+                    copied = legacyNeed;
+                }
+            }
+            finally
+            {
+                gch.Free();
+            }
+
+            if (copied <= 0 || w <= 0 || h <= 0) return;
+
+            int need = w * h * 4;
+            if (need > _textureDataBuffer.Length)
+            {
+                // The frame outgrew our buffer between sizing and copying. Grow
+                // and take it next frame rather than uploading a torn image.
+                _textureDataBuffer = new byte[need];
+                return;
+            }
+            if (copied < need) return;   // partial copy — skip rather than show garbage
 
             // Recreate texture only when size changes
             if (_texture == null || _texture.width != w || _texture.height != h)
@@ -769,19 +936,22 @@ namespace WebsiteMOTD
                 _texture = new Texture2D(w, h, TextureFormat.RGBA32, false, !linear);
                 _texture.filterMode = FilterMode.Bilinear;
                 _texture.wrapMode = TextureWrapMode.Clamp;
-                _textureDataBuffer = new byte[w * h * 4];
                 if (_targetElement != null)
                     _targetElement.style.backgroundImage = new StyleBackground(_texture);
             }
 
-            if (_textureDataBuffer == null) return;
-
-            // Copy bitmap from native, upload to GPU
-            var gch = GCHandle.Alloc(_textureDataBuffer, GCHandleType.Pinned);
-            _CWebViewPlugin_Render(_webView, gch.AddrOfPinnedObject());
-            gch.Free();
-
-            _texture.LoadRawTextureData(_textureDataBuffer);
+            // Upload exactly the bytes this frame occupies. The pointer overload
+            // takes an explicit length, so a buffer that is larger than the
+            // texture can never make Unity read past the frame.
+            var upload = GCHandle.Alloc(_textureDataBuffer, GCHandleType.Pinned);
+            try
+            {
+                _texture.LoadRawTextureData(upload.AddrOfPinnedObject(), need);
+            }
+            finally
+            {
+                upload.Free();
+            }
             _texture.Apply(false);
 
             _targetElement?.MarkDirtyRepaint();

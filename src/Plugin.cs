@@ -223,7 +223,7 @@ namespace WebsiteMOTD
                 _browseLinks          = ServerConfig.BrowseLinks;
                 MOTD_URL              = ServerConfig.MotdUrl;
             }
-            else
+            else if (!IsHeadless())
             {
                 // Evaluate the WebView crash-safety gate first: detects a prior-session
                 // crash (safe-mode), checks the WebView2 runtime, and hooks clean-quit
@@ -236,9 +236,9 @@ namespace WebsiteMOTD
                 // screens_disabled / volume / muted preferences until the user
                 // first opens the overlay.
                 MOTDUI.EnsureSettingsLoaded();
-                // F2 toggles the overlay. Spawn the poller on clients only —
+                // Ctrl+F2 toggles the overlay. Spawn the poller on clients only —
                 // dedicated servers don't render UI. The poller itself is
-                // cross-platform; on Linux pressing F2 routes through MOTDUI.Show
+                // cross-platform; on Linux pressing it routes through MOTDUI.Show
                 // which falls back to the Steam overlay rather than touching the
                 // Windows-only WebView native plugin.
                 MOTDUI.EnableHotkeys();
@@ -366,7 +366,7 @@ namespace WebsiteMOTD
                 catch { }
             }
 
-            if (!IsDedicatedServer())
+            if (!IsHeadless())
             {
                 MOTDUI.DisableHotkeys();
                 MOTDUI.Hide();
@@ -398,7 +398,7 @@ namespace WebsiteMOTD
             // Let the local player know (once) if the in-game browser is off — e.g.
             // safe-mode after a crash or a missing WebView2 runtime — so the Steam
             // overlay fallback isn't a silent surprise.
-            if (nm != null && clientId == nm.LocalClientId && !IsDedicatedServer())
+            if (nm != null && clientId == nm.LocalClientId && !IsHeadless())
                 WebViewGate.NotifyDisabledOnce(onConnect: true);
 
             if (nm != null && nm.IsServer)
@@ -505,7 +505,7 @@ namespace WebsiteMOTD
                 _lastLoadedWorldUrl = null;
                 OnQueueChanged?.Invoke();
 
-                if (!IsDedicatedServer())
+                if (!IsHeadless())
                 {
                     MOTDUI.Hide();
                     // Hand the OpenWorld theatre back to OWP's showcase video
@@ -586,6 +586,20 @@ namespace WebsiteMOTD
             try
             {
                 reader.ReadValueSafe(out uint len);
+
+                // Validate the length prefix against what actually arrived BEFORE
+                // allocating. ReadBytesSafe would refuse an over-long read, but by
+                // then the allocation has already happened — a 4-byte prefix of
+                // 0xFFFFFFFF in an otherwise tiny packet asks for a 4 GiB array
+                // and stalls or OOMs the process before any bounds check runs.
+                int remaining = reader.Length - reader.Position;
+                if (len > (uint)remaining)
+                {
+                    LogError("Ignoring malformed MOTD message from " + senderClientId
+                        + ": claims " + len + " bytes but only " + remaining + " are present.");
+                    return;
+                }
+
                 byte[] urlBytes = new byte[len];
                 reader.ReadBytesSafe(ref urlBytes, (int)len);
 
@@ -611,13 +625,13 @@ namespace WebsiteMOTD
                 if (!string.IsNullOrWhiteSpace(url))
                     MOTD_URL = url;
 
-                if (!IsDedicatedServer())
+                if (!IsHeadless())
                 {
-                    // Suppress the auto-overlay when the player has opted out (denied
-                    // the MOTD before) OR when OpenWorldPracticeMod is loaded — OWP's
+                    // Suppress the auto-overlay when the player has opted out ("Deny &
+                    // opt out" on the dialog) OR when OpenWorldPracticeMod is loaded — OWP's
                     // welcome panel pops on join and hosts a "MOTD" button (registered
                     // from Plugin.Setup via OWPUIBridge), so two stacked overlays would
-                    // be redundant. F2 / chat /web / /motd still open the overlay
+                    // be redundant. Ctrl+F2 / chat /web / /motd still open the overlay
                     // normally — this only changes the unsolicited-on-join behaviour.
                     if (!MOTDUI.IsOptedOut && !OWPUIBridge.ApiPresent)
                         MOTDUI.Show(url);
@@ -645,7 +659,7 @@ namespace WebsiteMOTD
             // server has the queue off.
             if (!_serverQueueEnabled)
             {
-                if (!IsDedicatedServer())
+                if (!IsHeadless())
                 {
                     LocalChat("The server has the queue disabled.");
                     MOTDUI.ShowQueueError("The server has the queue disabled.");
@@ -668,7 +682,7 @@ namespace WebsiteMOTD
             {
                 // Include the local username (base64 to avoid the '|' delimiter
                 // colliding with usernames that contain it). The server still
-                // prefers PlayerManager's view, but uses this as a fallback when
+                // prefers PlayerRegistry's view, but uses this as a fallback when
                 // the player object hasn't been populated yet — without it, a
                 // /q issued during the first frames after join would bake the
                 // generic "Player <id>" fallback into the queue permanently.
@@ -763,9 +777,11 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Resolve a connected client's admin status via PlayerManager. Reads the
-        /// AdminLevel NetworkVariable which is server-authoritative and synced
-        /// to all clients, so this returns the right answer on both sides.
+        /// Resolve a connected client's admin status via PlayerRegistry. The game has
+        /// two kinds: IsServerAdmin for whoever is in the server's
+        /// admin_steam_ids.json, and AdminLevel for Puck's own moderators. Both are
+        /// server-authoritative and synced to all clients, so this returns the
+        /// right answer on both sides.
         /// </summary>
         private static bool IsClientAdmin(ulong clientId)
         {
@@ -778,15 +794,13 @@ namespace WebsiteMOTD
                 // is friction without security. Dedicated servers are NOT
                 // covered by this — IsHost is false there, no player exists
                 // for the server's localClientId anyway, so it falls through
-                // to the AdminLevel check (returns false on the null player).
+                // to the checks below (returns false on the null player).
                 var nm = NetworkManager.Singleton;
                 if (nm != null && nm.IsHost && clientId == nm.LocalClientId)
                     return true;
 
-                var pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                var player = pm?.GetPlayerByClientId(clientId);
-                if (player == null) return false;
-                return player.AdminLevel.Value > 0;
+                var player = PlayerRegistry.GetPlayerByClientId(clientId);
+                return player != null && (player.IsServerAdmin || player.AdminLevel > 0);
             }
             catch { return false; }
         }
@@ -895,9 +909,16 @@ namespace WebsiteMOTD
             {
                 writer.WriteValueSafe((uint)msgBytes.Length);
                 writer.WriteBytesSafe(msgBytes);
+                // Fragmented, matching the server->client direction. Plain
+                // ReliableSequenced caps a message at NonFragmentedMessageMaxSize,
+                // which leaves roughly 1276 bytes once Netcode's own header, the
+                // named-message hash and our length prefix are subtracted — so a
+                // player queueing a long URL (~1240+ chars, and nothing clamps it
+                // client-side) got an OverflowException thrown straight out of the
+                // chat-command Harmony prefix instead of a queued video.
                 nm.CustomMessagingManager.SendNamedMessage(
                     SCREEN_CHANNEL, NetworkManager.ServerClientId,
-                    writer, NetworkDelivery.ReliableSequenced);
+                    writer, NetworkDelivery.ReliableFragmentedSequenced);
             }
         }
 
@@ -953,6 +974,20 @@ namespace WebsiteMOTD
             try
             {
                 reader.ReadValueSafe(out uint len);
+
+                // Same guard as OnMessageReceived, and it matters more here: this
+                // channel takes client->server traffic, so an unvalidated length
+                // prefix lets any connected client drive a multi-gigabyte
+                // allocation on the SERVER from a 4-byte payload, ahead of the
+                // per-client action cooldown below.
+                int remaining = reader.Length - reader.Position;
+                if (len > (uint)remaining)
+                {
+                    LogError("Ignoring malformed screen message from " + senderClientId
+                        + ": claims " + len + " bytes but only " + remaining + " are present.");
+                    return;
+                }
+
                 byte[] msgBytes = new byte[len];
                 reader.ReadBytesSafe(ref msgBytes, (int)len);
                 string msg = Encoding.UTF8.GetString(msgBytes);
@@ -978,7 +1013,7 @@ namespace WebsiteMOTD
                         // Wire formats:
                         //   add:<url>                          (legacy)
                         //   add:<b64-username>|<url>           (current)
-                        // PlayerManager is the source of truth for usernames,
+                        // PlayerRegistry is the source of truth for usernames,
                         // but on a freshly-joined client it can briefly return
                         // the "Player <id>" placeholder — in that window the
                         // client-provided name is the only good source.
@@ -1111,7 +1146,7 @@ namespace WebsiteMOTD
             if (nm != null && clientId == nm.LocalClientId)
             {
                 LocalChat(msg);
-                if (!IsDedicatedServer()) MOTDUI.ShowQueueError(msg);
+                if (!IsHeadless()) MOTDUI.ShowQueueError(msg);
             }
             else
             {
@@ -1340,7 +1375,7 @@ namespace WebsiteMOTD
 
         /// <summary>
         /// Re-evaluate the local client's in-world screens/theatre. Public so the UI
-        /// can apply an opt-out change immediately: denying tears everything down,
+        /// can apply an opt-out change immediately: opting out tears everything down,
         /// opening a site respawns it on the next call.
         /// </summary>
         internal static void RefreshWorldScreens() => LoadCurrentOnWorldScreens();
@@ -1348,9 +1383,9 @@ namespace WebsiteMOTD
         private static void LoadCurrentOnWorldScreens()
         {
             // Dedicated servers have no renderer — skip entirely
-            if (IsDedicatedServer()) return;
+            if (IsHeadless()) return;
 
-            // Opted-out players (denied the MOTD) get no in-world web content at all —
+            // Opted-out players get no in-world web content at all —
             // no rink screens, no OpenWorld theatre claim, no queued videos. Tear down
             // anything already spawned and bail. Resetting _lastLoadedWorldUrl forces a
             // fresh load if they later opt back in by opening a site.
@@ -1690,10 +1725,21 @@ namespace WebsiteMOTD
 
         // ─── Helpers ─────────────────────────────────────────────────
 
-        public static bool IsDedicatedServer()
-        {
-            return SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
-        }
+        /// <summary>
+        /// Whether this process is a dedicated server, and so the one that loads
+        /// ServerMOTD.json at startup. A machine with a graphics card runs one too,
+        /// so "has no renderer" doesn't answer this: see <see cref="IsHeadless"/>.
+        /// </summary>
+        public static bool IsDedicatedServer() =>
+            Application.isBatchMode || ApplicationManager.IsDedicatedGameServer;
+
+        /// <summary>
+        /// Whether there is no screen to show anything on. What every UI, WebView and
+        /// world-screen path asks.
+        /// </summary>
+        public static bool IsHeadless() =>
+            IsDedicatedServer()
+            || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null;
 
         public static void Log(string message)
         {
@@ -1710,7 +1756,7 @@ namespace WebsiteMOTD
         {
             try
             {
-                var cm = ChatManager.Instance;
+                var cm = PuckCompat.ChatManager;
                 if (cm != null)
                 {
                     ChatMessage chatMsg = new ChatMessage
@@ -1723,7 +1769,7 @@ namespace WebsiteMOTD
                         // overflow. Server-pushed err: strings are untrusted and
                         // could exceed that — clamp before assignment.
                         Content = ClampForChatContent("[MOTD] " + (text ?? "")),
-                        Timestamp = Utils.GetTimestamp(),
+                        Timestamp = TimeUtils.GetTimestamp(),
                         IsQuickChat = false,
                         IsTeamChat = false,
                         IsSystem = true
@@ -1731,7 +1777,7 @@ namespace WebsiteMOTD
                     cm.AddChatMessage(chatMsg);
                     return;
                 }
-                Log("[LocalChat] ChatManager.Instance is null");
+                Log("[LocalChat] There is no ChatManager");
             }
             catch (Exception ex)
             {
@@ -1772,13 +1818,9 @@ namespace WebsiteMOTD
         {
             try
             {
-                var pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                if (pm != null)
-                {
-                    var player = pm.GetPlayerByClientId(clientId);
-                    if (player != null && player.Username.Value.Length > 0)
-                        return player.Username.Value.ToString();
-                }
+                var player = PlayerRegistry.GetPlayerByClientId(clientId);
+                if (player != null && !string.IsNullOrEmpty(player.Username))
+                    return player.Username;
             }
             catch { }
             return "Player " + clientId;
@@ -1786,68 +1828,78 @@ namespace WebsiteMOTD
     }
 
     /// <summary>
-    /// Forces <see cref="UIState.IsMouseRequired"/> to true while the MOTD overlay is open.
-    /// UIManager.CheckMouseRequirement recomputes the flag from its own UIView list whenever
-    /// any game UI's visibility/focus changes, so without this postfix opening or closing
-    /// a stock view (chat, scoreboard, etc.) while MOTD is up would re-enable movement
-    /// input — the player's stick/keys would feed through the page underneath.
+    /// Asked by every patch below before it is applied. Harmony throws out of PatchAll when a
+    /// game update has renamed the method a patch is on, and the whole plugin would then fail to
+    /// enable, over something as small as the scoreboard opening behind the browser. This way only
+    /// that patch is left out, and the log says which.
     /// </summary>
-    [HarmonyPatch(typeof(UIManager), "CheckMouseRequirement")]
-    public static class CheckMouseRequirementPatch
+    internal static class MOTDPatchGuard
     {
+        internal static bool HasMethod(Type type, string method)
+        {
+            try { if (AccessTools.Method(type, method) != null) return true; }
+            catch (System.Reflection.AmbiguousMatchException) { }
+            Plugin.LogError("This game build has no single " + type.Name + "." + method
+                + ", so the patch on it is left out. Everything else works as usual.");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the mouse free and the player's controls off while the MOTD overlay is open.
+    /// UIManager works both out again every frame from its own UIView list, so without this
+    /// the player's stick/keys would feed through the page underneath.
+    ///
+    /// <see cref="OverlayDimView"/> is on that list and has the game reach the same answer by
+    /// itself, and then there is nothing left to do here. This is for a game build in which
+    /// that view could not be added.
+    /// </summary>
+    [HarmonyPatch(typeof(UIManager), "RefreshUIState")]
+    public static class RefreshUIStatePatch
+    {
+        private static bool Prepare() => MOTDPatchGuard.HasMethod(typeof(UIManager), "RefreshUIState");
+
         public static void Postfix()
         {
-            if (!MOTDUI.IsAnyOverlayVisible) return;
-            if (GlobalStateManager.UIState.IsMouseRequired) return;
-            GlobalStateManager.SetUIState(new System.Collections.Generic.Dictionary<string, object>
-            {
-                { "isMouseRequired", true }
-            });
+            if (MOTDUI.IsAnyOverlayVisible) PuckCompat.BlockGameInput();
         }
     }
 
     // ─── Input gating while overlay is open ─────────────────────────
     //
-    // IsMouseRequired covers PlayerInput (movement, blade, dash, jump). It does NOT
-    // gate the UI-level inputs that fire chat, scoreboard, or pause — those are
-    // bound to their own actions and only check IsInteracting or game phase. The
-    // MOTD overlay isn't a UIView, so it doesn't contribute to IsInteracting, and
-    // those actions fire right through.
+    // The state above covers PlayerInput (movement, blade, dash, jump). Chat, scoreboard
+    // and pause are bound to their own actions, so each is stopped at its handler with a
+    // prefix that no-ops while the overlay is up. Pause is included so ESC closes the
+    // overlay without also toggling the pause menu underneath.
     //
-    // We can't easily fake a UIView entry, so instead we patch each handler with a
-    // prefix that no-ops while the overlay is up. Pause is included so ESC closes
-    // the overlay without also toggling the pause menu underneath.
+    // Chat is stopped where its text field opens, which every way of opening it goes
+    // through: both chat keys, and a mod that opens it by itself.
+    //
+    // Letting go of the scoreboard key is not stopped. A scoreboard that was already up
+    // when the overlay opened would otherwise stay up after it.
 
-    [HarmonyPatch(typeof(UIManager), "OnAllChatActionPerformed")]
-    public static class BlockAllChatPatch
+    [HarmonyPatch(typeof(UIChat), "StartInput")]
+    public static class BlockChatPatch
     {
+        private static bool Prepare() => MOTDPatchGuard.HasMethod(typeof(UIChat), "StartInput");
+
         public static bool Prefix() => !MOTDUI.IsAnyOverlayVisible;
     }
 
-    [HarmonyPatch(typeof(UIManager), "OnTeamChatActionPerformed")]
-    public static class BlockTeamChatPatch
+    [HarmonyPatch(typeof(UINavigator), "OnScoreboardActionStarted")]
+    public static class BlockScoreboardPatch
     {
+        private static bool Prepare() => MOTDPatchGuard.HasMethod(typeof(UINavigator), "OnScoreboardActionStarted");
+
         public static bool Prefix() => !MOTDUI.IsAnyOverlayVisible;
     }
 
-    [HarmonyPatch(typeof(UIManager), "OnScoreboardActionStarted")]
-    public static class BlockScoreboardStartedPatch
-    {
-        public static bool Prefix() => !MOTDUI.IsAnyOverlayVisible;
-    }
-
-    [HarmonyPatch(typeof(UIManager), "OnScoreboardActionCanceled")]
-    public static class BlockScoreboardCanceledPatch
-    {
-        // Cancellation also needs gating: if the scoreboard never opened (we blocked
-        // Started), it shouldn't try to close either. Otherwise harmless, but cleaner.
-        public static bool Prefix() => !MOTDUI.IsAnyOverlayVisible;
-    }
-
-    [HarmonyPatch(typeof(UIManager), "OnPauseActionPerformed")]
+    [HarmonyPatch(typeof(UINavigator), "OnPauseActionPerformed")]
     public static class BlockPausePatch
     {
-        public static bool Prefix() => !MOTDUI.IsAnyOverlayVisible;
+        private static bool Prepare() => MOTDPatchGuard.HasMethod(typeof(UINavigator), "OnPauseActionPerformed");
+
+        public static bool Prefix() => !MOTDUI.OwnsEscape;
     }
 
     /// <summary>
@@ -1858,6 +1910,8 @@ namespace WebsiteMOTD
     [HarmonyPatch(typeof(ChatManager), "Client_SendChatMessage")]
     public static class ChatCommandPatch
     {
+        private static bool Prepare() => MOTDPatchGuard.HasMethod(typeof(ChatManager), "Client_SendChatMessage");
+
         public static bool Prefix(string content)
         {
             if (string.IsNullOrEmpty(content)) return true;

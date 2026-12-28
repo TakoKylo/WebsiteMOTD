@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using Steamworks;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UIElements;
+using Theme = WebsiteMOTD.PanelTheme;
 
 namespace WebsiteMOTD
 {
@@ -34,16 +35,12 @@ namespace WebsiteMOTD
         private static int _lastWebViewHeight;
 
         // ── Queue panel ──
-        private static VisualElement _queuePanel;          // outer container (tab + content)
-        private static VisualElement _queueTab;            // thin clickable tab (always visible)
-        private static Label _queueTabLabel;               // arrow/label inside the tab
-        private static VisualElement _queueContent;        // expanded content (300px)
+        private static Button _queueTab;                   // thin clickable tab (always visible)
+        private static Label _queueTabLabel;               // the letters down the tab
+        private static VisualElement _queueContent;        // what the tab opens and closes
         private static VisualElement _queueNowPlayingBox;
         private static VisualElement _queueListBox;
-        // Either a Button (owner veto) or a custom progress-track VisualElement
-        // (vote-skip showing fill = votes/threshold). Typed as the common base so
-        // both cleanup paths in Hide() work uniformly.
-        private static VisualElement _voteSkipBtn;
+        private static VisualElement _queueBrowseRow;
         private static TextField _queueUrlField;
         private static Label _queueErrorLabel;
         private static IVisualElementScheduledItem _queueErrorHide;
@@ -57,27 +54,24 @@ namespace WebsiteMOTD
         private static float _globalVolume = 0.5f;
         private static bool _isMuted;
         private static bool _screensDisabled;
-        // Persistent opt-out: set by clicking "Deny" on the join dialog, cleared by
+        // Persistent opt-out: set by "Deny & opt out" on the join dialog, cleared by
         // opening a site. While true the client gets no auto-overlay on join and no
         // in-world screens/theatre/queue content. Mirrors ClientConfig.OptedOut.
         private static bool _optedOut;
-        private static Action<float> _volumeSliderSetter;
-        private static Button _muteBtn;
-        private static Button _screenToggleBtn;
+
+        /// <summary>
+        /// A setting has moved, from whichever of the places that show it: the title bar,
+        /// the settings page or the corner bar. Each control on screen draws itself again.
+        /// </summary>
+        private static event Action SettingsMoved;
 
         // ── Settings panel & minimize ──
         private static VisualElement _settingsPanel;
         private static Button _settingsBtn;
-        private static Button _minimizeBtn;
         private static bool _settingsOpen;
         private static float _zoomLevel = 1.0f;
         private static bool _isMinimized;
-        private static VisualElement _card;
-        private static VisualElement _cardBody;
         private static VisualElement _miniBar;
-        private static Button _miniMuteBtn;
-        private static Action<float> _zoomSliderSetter;
-        private static Button _muteSettingsBtn;
         // In-rink video screen capture tuning (smoothness ↔ sharpness/CPU).
         private static int   _screenCaptureFps = 60;
         private static float _screenResolutionScale = 1.0f;
@@ -118,7 +112,12 @@ namespace WebsiteMOTD
         // regardless of focus state.
         private static MOTDEscPoller _escPoller;
 
-        // ── F2 toggle poller ──
+        // The frame in which ESC closed one of our layers. Closing gives the game its
+        // actions back while the key is still down, and each of them looks at its key when
+        // it is switched on, so the game gets the same press a frame later.
+        private static int _escClosedFrame = -100;
+
+        // ── Ctrl+F2 toggle poller ──
         // Lives for the whole plugin lifetime so the hotkey works even before the
         // overlay has ever been opened. Distinct from _escPoller (which only exists
         // while the overlay IS open) because that one would never get a chance to
@@ -128,18 +127,27 @@ namespace WebsiteMOTD
         public static bool IsVisible => _isVisible;
 
         /// <summary>
-        /// True whenever any MOTD layer is on screen — the main overlay OR just the
-        /// confirm dialog. Used by the input-gating patches so chat / scoreboard /
+        /// True whenever a MOTD layer is taking the player's input — the main overlay OR
+        /// just the confirm dialog. Used by the input-gating patches so chat / scoreboard /
         /// pause stay blocked during the confirm dialog too (otherwise ESC there
         /// dismisses the dialog AND opens the pause menu underneath).
+        ///
+        /// A minimised overlay doesn't count: the page plays on, and the player has the
+        /// game back.
         /// </summary>
-        public static bool IsAnyOverlayVisible => _isVisible || _confirmOverlay != null;
+        public static bool IsAnyOverlayVisible => (_isVisible && !_isMinimized) || _confirmOverlay != null;
+
+        /// <summary>
+        /// True while ESC is not for the game: a layer is open, or this very press has just
+        /// closed one.
+        /// </summary>
+        internal static bool OwnsEscape => IsAnyOverlayVisible || Time.frameCount - _escClosedFrame <= 1;
 
         // ─── Public API ─────────────────────────────────────────────
 
         public static void Show(string url)
         {
-            if (Application.isBatchMode) return;
+            if (Plugin.IsHeadless()) return;
 
             url = (url ?? "").Trim();
             if (string.IsNullOrEmpty(url))
@@ -172,9 +180,9 @@ namespace WebsiteMOTD
         /// </summary>
         private static void ShowConfirmed(string url)
         {
-            // Choosing to view a site clears any prior opt-out (deny) so the in-world
+            // Choosing to view a site clears any prior opt-out, so the in-world
             // screens/theatre come back. Covers both the trusted-domain fast path and
-            // the "Open Website" button, since both land here.
+            // the dialog's "Open" button, since both land here.
             SetOptedOut(false);
 
             // Steam-overlay fallback covers BOTH unsupported platforms (Linux/macOS)
@@ -192,27 +200,30 @@ namespace WebsiteMOTD
                 if (MOTDWebView.IsSupportedPlatform())
                     WebViewGate.NotifyDisabledOnce();
                 TryOpenSteamBrowser(url);
-                // Nothing is shown in-game, so make sure the ESC poller doesn't linger
-                // (the confirm-dialog "Open Website" path leaves it running until Hide).
-                DestroyEscPoller();
+                // Nothing is shown in-game, so give back what the confirm dialog took: its
+                // Open button gets here with the ESC poller running and the player's
+                // controls still blocked, and nothing after this would release them.
+                ReleaseInput();
                 return;
             }
 
             _url = url;
             _homeUrl = url;
 
-            var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            var root = uiManager?.RootVisualElement;
+            var root = PuckCompat.RootVisualElement;
             if (root == null)
             {
                 Plugin.LogError("MOTDUI: RootVisualElement is null, cannot show.");
+                ReleaseInput();
                 return;
             }
 
             DestroyMiniBar();
             _isMinimized = false;
+            _settingsOpen = false;
             _overlay?.RemoveFromHierarchy();
             _confirmOverlay?.RemoveFromHierarchy();
+            _confirmOverlay = null;
 
             // If we already had a WebView, clean it up so InitWebViewIfNeeded() will
             // re-create _webViewElement and insert it into the new overlay hierarchy.
@@ -225,12 +236,8 @@ namespace WebsiteMOTD
             Build();
             root.Add(_overlay);
 
-            UnityEngine.Cursor.visible = true;
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
             _isVisible = true;
-            EnsureEscPoller();
-            BlockGameplayInput();
-            DismissOpenChatInput();
+            TakeInput();
 
             Plugin.Log("MOTD overlay shown for URL: " + url);
 
@@ -269,25 +276,23 @@ namespace WebsiteMOTD
             box.style.paddingRight = 40f;
             _browserHost.Add(box);
 
-            var heading = new Label("Browser engine unavailable");
-            heading.style.fontSize = 18f;
-            heading.style.unityFontStyleAndWeight = FontStyle.Bold;
-            heading.style.color = new Color(1f, 0.85f, 0.4f);
+            Label heading = Theme.MakeTitle("Browser engine unavailable");
             heading.style.unityTextAlign = TextAnchor.MiddleCenter;
-            heading.style.marginBottom = 10f;
+            heading.style.marginBottom = Theme.GAP;
             box.Add(heading);
 
-            var sub = new Label("WebView.dll could not be loaded, so the page has been opened "
-                + "in the Steam overlay browser instead. Use the buttons below if it didn't open.");
-            sub.style.fontSize = 13f;
-            sub.style.color = new Color(0.7f, 0.7f, 0.75f);
-            sub.style.whiteSpace = WhiteSpace.Normal;
+            Label sub = Theme.MakeText("WebView.dll could not be loaded, so the page has been opened "
+                + "in the Steam overlay browser instead. Use the buttons below if it didn't open.", Theme.TextPrimary);
             sub.style.unityTextAlign = TextAnchor.MiddleCenter;
             box.Add(sub);
         }
 
         public static void Hide()
         {
+            // Nothing on screen, nothing to put away. Callers ask for this on every
+            // disconnect, and going on would touch the input state of whatever else is up.
+            if (!_isVisible && _overlay == null && _confirmOverlay == null && _miniBar == null) return;
+
             DestroyMiniBar();
             if (_confirmOverlay != null)
             {
@@ -303,31 +308,20 @@ namespace WebsiteMOTD
                 _lastUrlFieldValue = null;
                 _backBtn = null;
                 _fwdBtn = null;
-                _queuePanel = null;
                 _queueTab = null;
                 _queueTabLabel = null;
                 _queueContent = null;
                 _queueNowPlayingBox = null;
                 _queueListBox = null;
-                _voteSkipBtn = null;
+                _queueBrowseRow = null;
                 _queueUrlField = null;
                 _queueErrorLabel = null;
                 _queueErrorHide = null;
-                _volumeSliderSetter = null;
-                _muteBtn = null;
-                _screenToggleBtn = null;
                 _settingsBtn = null;
                 _settingsPanel = null;
-                _minimizeBtn = null;
-                _muteSettingsBtn = null;
                 _settingsOpen = false;
                 _isMinimized = false;
-                _card = null;
-                _cardBody = null;
-                _miniBar = null;
                 CleanupWebView();
-                UnityEngine.Cursor.visible = true;
-                UnityEngine.Cursor.lockState = CursorLockMode.None;
                 _isVisible = false;
             }
 
@@ -337,6 +331,32 @@ namespace WebsiteMOTD
                 _queueEventSubscribed = false;
             }
 
+            // The cursor is left to the game: it hides it again for play, and keeps it
+            // when a menu is open.
+            ReleaseInput();
+        }
+
+        /// <summary>
+        /// Everything a MOTD layer needs from the player's input once it is up: the mouse,
+        /// ESC, and the game kept from reacting to either of them or the keyboard.
+        /// </summary>
+        private static void TakeInput()
+        {
+            UnityEngine.Cursor.visible = true;
+            UnityEngine.Cursor.lockState = CursorLockMode.None;
+            EnsureEscPoller();
+            BlockGameplayInput();
+            DismissOpenChatInput();
+        }
+
+        /// <summary>
+        /// Give the player's input back after a layer has gone, unless another one is still
+        /// up. With the browser open under a dialog the block belongs to the browser, and
+        /// with a minimised one the player is meant to be playing.
+        /// </summary>
+        private static void ReleaseInput()
+        {
+            if (IsAnyOverlayVisible) return;
             DestroyEscPoller();
             UnblockGameplayInput();
         }
@@ -350,8 +370,7 @@ namespace WebsiteMOTD
         {
             try
             {
-                var ui = MonoBehaviourSingleton<UIManager>.Instance;
-                ui?.Chat?.StopInput();
+                PuckCompat.StopChatInput();
             }
             catch (Exception ex)
             {
@@ -361,15 +380,16 @@ namespace WebsiteMOTD
 
         /// <summary>
         /// Block all gameplay/mod input while the overlay is open. Does three things:
-        ///   1. Sets <c>IsMouseRequired=true</c> so PlayerInput.UpdateInputs and the
-        ///      per-action handlers (Jump/Dash/BladeAngle) short-circuit. A Harmony
-        ///      patch on <c>UIManager.CheckMouseRequirement</c> keeps the flag sticky
-        ///      while stock UIViews toggle around us.
+        ///   1. Tells the game that the mouse is needed and its input is blocked, so
+        ///      PlayerInput and the per-action handlers (Jump/Dash/BladeAngle)
+        ///      short-circuit. The game works both out again every frame:
+        ///      <see cref="OverlayDimView"/> and a Harmony patch on
+        ///      <c>UIManager.RefreshUIState</c> keep them set while we're open.
         ///   2. Disables every <see cref="InputActionMap"/> on every loaded
         ///      <see cref="InputActionAsset"/> — except the one feeding the UI
         ///      Toolkit input module. This is the only way to reliably block keys
         ///      bound by other mods (custom UIs, debug commands, hotkey toggles)
-        ///      that don't go through stock <c>UIManager</c> handlers we've patched.
+        ///      that don't go through the stock handlers we've patched.
         ///   3. The WebView itself reads input through <c>Keyboard.current</c>
         ///      (device-level), not through actions, so its own typing/keystroke
         ///      forwarding keeps working with all maps disabled.
@@ -378,13 +398,7 @@ namespace WebsiteMOTD
         {
             try
             {
-                if (!GlobalStateManager.UIState.IsMouseRequired)
-                {
-                    GlobalStateManager.SetUIState(new Dictionary<string, object>
-                    {
-                        { "isMouseRequired", true }
-                    });
-                }
+                PuckCompat.BlockGameInput();
             }
             catch (Exception ex)
             {
@@ -557,11 +571,10 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Re-runs the game's own <c>CheckMouseRequirement</c> so the flag reflects
-        /// whatever stock views are still open (pause menu, scoreboard, etc.). We
-        /// reflect into the private method rather than clearing the flag outright,
-        /// because clearing it would re-enable movement while the player still has
-        /// the pause menu up.
+        /// Gives the action maps back and has the game work out its input state again, so
+        /// that it reflects whatever stock views are still open (pause menu, scoreboard,
+        /// etc.). Clearing the flags outright would re-enable movement while the player
+        /// still has the pause menu up.
         /// </summary>
         private static void UnblockGameplayInput()
         {
@@ -572,38 +585,7 @@ namespace WebsiteMOTD
 
             try
             {
-                var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-                if (uiManager == null)
-                {
-                    // The UIManager is torn down (scene change, app shutdown). Don't
-                    // touch the flag — clearing it here could re-enable movement if
-                    // some other view still needs the mouse. Whatever loads next will
-                    // recompute state from its own UIView list.
-                    return;
-                }
-
-                var method = typeof(UIManager).GetMethod(
-                    "CheckMouseRequirement",
-                    BindingFlags.NonPublic | BindingFlags.Instance);
-                if (method != null)
-                {
-                    method.Invoke(uiManager, null);
-                    return;
-                }
-
-                // Reflection failed (game rename / decompile drift). Best effort: only
-                // clear the flag if no other view has registered as mouse-required.
-                if (!GlobalStateManager.UIState.IsInteracting)
-                {
-                    GlobalStateManager.SetUIState(new Dictionary<string, object>
-                    {
-                        { "isMouseRequired", false }
-                    });
-                }
-                else
-                {
-                    Plugin.Log("UnblockGameplayInput: CheckMouseRequirement reflection missing and other views are interactive; leaving flag alone.");
-                }
+                PuckCompat.ReleaseGameInput();
             }
             catch (Exception ex)
             {
@@ -613,30 +595,43 @@ namespace WebsiteMOTD
 
         /// <summary>
         /// ESC handler: closes whichever MOTD layer is open. The confirm dialog
-        /// takes priority (treated as Deny) so users can dismiss it without
-        /// clobbering an already-open browser overlay underneath.
+        /// takes priority so users can dismiss it without clobbering an already-open
+        /// browser overlay underneath.
         /// </summary>
         internal static void OnEscapePressedFromPoller()
         {
             if (_confirmOverlay != null)
             {
-                Plugin.Log("ESC pressed — denying MOTD confirmation dialog.");
-                // ESC-dismiss is a deny: opt out of web content, same as the Deny button.
-                SetOptedOut(true);
-                _confirmOverlay.RemoveFromHierarchy();
-                _confirmOverlay = null;
-                if (!_isVisible)
-                {
-                    DestroyEscPoller();
-                    UnblockGameplayInput();
-                }
+                // The same as Deny: not this page, not now. Opting out has a button of its own.
+                Plugin.Log("ESC pressed — dismissing the MOTD confirmation dialog.");
+                _escClosedFrame = Time.frameCount;
+                CloseConfirmDialog();
                 return;
             }
-            if (_isVisible)
+            // Minimised, the player is in the game, and ESC is for its pause menu.
+            if (_isVisible && !_isMinimized)
             {
                 Plugin.Log("ESC pressed — closing MOTD overlay.");
+                _escClosedFrame = Time.frameCount;
                 Hide();
             }
+        }
+
+        /// <summary>Ctrl+F2: puts away what is on screen, or else brings up the browser.</summary>
+        internal static void OnHotkeyPressed()
+        {
+            if (_confirmOverlay != null) CloseConfirmDialog();
+            else if (_isVisible && _isMinimized) ToggleMinimize();
+            else if (_isVisible) Hide();
+            else Show(Plugin.MOTD_URL);
+        }
+
+        /// <summary>Take the confirm dialog off the screen. No setting is touched.</summary>
+        private static void CloseConfirmDialog()
+        {
+            _confirmOverlay?.RemoveFromHierarchy();
+            _confirmOverlay = null;
+            ReleaseInput();
         }
 
         private static void EnsureEscPoller()
@@ -657,10 +652,13 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Spawn the F2-toggle poller. Called from Plugin setup on non-dedicated
+        /// Spawn the Ctrl+F2-toggle poller. Called from Plugin setup on non-dedicated
         /// clients. Safe on Linux: the poller only reads the keyboard device and
         /// calls <see cref="Show"/>, which itself falls back to the Steam overlay
         /// when the native WebView isn't available on the platform.
+        ///
+        /// The view that has the game darken the rink behind the overlay lives on the
+        /// same object, so it comes and goes with the plugin too.
         /// </summary>
         public static void EnableHotkeys()
         {
@@ -675,10 +673,19 @@ namespace WebsiteMOTD
             catch (Exception ex)
             {
                 Plugin.LogError("EnableHotkeys failed: " + ex.Message);
+                return;
             }
+
+            try { AddDimView(_hotkeyPoller.gameObject); }
+            catch (Exception ex) { Plugin.Log("The overlay darkens the rink by itself: " + ex.Message); }
         }
 
-        /// <summary>Tear down the F2 poller. Called on plugin disable.</summary>
+        // In a method of its own, so that a game update which changes UIView costs us the
+        // darkened rink and not the hotkey: a class that no longer fits fails in here.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AddDimView(GameObject host) => host.AddComponent<OverlayDimView>();
+
+        /// <summary>Tear down the Ctrl+F2 poller and the view. Called on plugin disable.</summary>
         public static void DisableHotkeys()
         {
             if (_hotkeyPoller == null) return;
@@ -708,8 +715,8 @@ namespace WebsiteMOTD
             // to be, the queue-load path will set this again on its own).
             _overlayQueueItemId = queueItemId;
 
-            // Auto-restore if the player navigates while the browser is minimized
-            if (_isMinimized) ToggleMinimize();
+            // A minimised browser stays that way. Only the shared queue navigates it then,
+            // and coming up by itself would take the controls away in the middle of play.
 
             url = url.Trim();
             if (!url.StartsWith("http://") && !url.StartsWith("https://"))
@@ -820,8 +827,7 @@ namespace WebsiteMOTD
             if (_backBtn != null)
             {
                 bool canBack = _useWebView && _webView != null && _webView.CanGoBack;
-                _backBtn.SetEnabled(canBack);
-                _backBtn.style.opacity = canBack ? 1f : 0.35f;
+                Theme.SetOn(_backBtn, canBack);
             }
         }
 
@@ -830,8 +836,7 @@ namespace WebsiteMOTD
             if (_fwdBtn != null)
             {
                 bool canFwd = _useWebView && _webView != null && _webView.CanGoForward;
-                _fwdBtn.SetEnabled(canFwd);
-                _fwdBtn.style.opacity = canFwd ? 1f : 0.35f;
+                Theme.SetOn(_fwdBtn, canFwd);
             }
         }
 
@@ -1445,52 +1450,50 @@ namespace WebsiteMOTD
         private static void ToggleMute()
         {
             _isMuted = !_isMuted;
-            UpdateMuteButton();
-            if (_volumeSliderSetter != null)
-                _volumeSliderSetter(_isMuted ? 0f : _globalVolume);
+            SettingsMoved?.Invoke();
             ApplyAllVolumes();
             SaveSettings();
-        }
-
-        private static void UpdateMuteButton()
-        {
-            if (_muteBtn != null)
-            {
-                _muteBtn.text = _isMuted ? "Muted" : "Mute";
-                _muteBtn.tooltip = _isMuted ? "Unmute" : "Mute";
-                _muteBtn.style.backgroundColor = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.25f, 0.25f, 0.3f);
-                _muteBtn.style.color = _isMuted ? new Color(1f, 0.7f, 0.7f) : Color.white;
-            }
-            if (_muteSettingsBtn != null)
-            {
-                _muteSettingsBtn.text = _isMuted ? "Muted" : "Unmuted";
-                _muteSettingsBtn.style.backgroundColor = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.18f, 0.25f, 0.35f);
-                _muteSettingsBtn.style.color = _isMuted ? new Color(1f, 0.4f, 0.4f) : new Color(0.75f, 0.75f, 0.8f);
-            }
-            if (_miniMuteBtn != null)
-            {
-                _miniMuteBtn.text    = _isMuted ? "Muted" : "Mute";
-                _miniMuteBtn.tooltip = _isMuted ? "Unmute" : "Mute";
-                _miniMuteBtn.style.color = _isMuted ? new Color(1f, 0.7f, 0.7f) : Color.white;
-                _miniMuteBtn.style.backgroundColor = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.25f, 0.25f, 0.3f);
-            }
         }
 
         private static void ToggleScreens()
         {
             _screensDisabled = !_screensDisabled;
             MOTDWorldScreen.SetScreensVisible(!_screensDisabled);
-            UpdateScreenToggleButton();
+            SettingsMoved?.Invoke();
             SaveSettings();
         }
 
-        private static void UpdateScreenToggleButton()
+        // The sliders' setters. They run for every step of a drag, so that it can be heard
+        // and seen while it lasts. MakeSlider saves the result once, when the drag is over.
+
+        /// <summary>Turning the volume up or down also un-mutes.</summary>
+        private static void SetVolume(float volume)
         {
-            if (_screenToggleBtn == null) return;
-            _screenToggleBtn.text = _screensDisabled ? "Screens Off" : "Screens On";
-            _screenToggleBtn.tooltip = _screensDisabled ? "Enable Screens" : "Disable Screens";
-            _screenToggleBtn.style.backgroundColor = _screensDisabled
-                ? new Color(0.5f, 0.15f, 0.15f) : new Color(0.15f, 0.42f, 0.22f);
+            _globalVolume = Mathf.Clamp01(volume);
+            _isMuted = false;
+            SettingsMoved?.Invoke();
+            ApplyAllVolumes();
+        }
+
+        private static void SetZoom(float zoom)
+        {
+            _zoomLevel = zoom;
+            SettingsMoved?.Invoke();
+            ApplyWebViewZoom();
+        }
+
+        private static void SetScreenCaptureFps(float fps)
+        {
+            _screenCaptureFps = Mathf.RoundToInt(fps);
+            SettingsMoved?.Invoke();
+            MOTDWorldScreen.ApplyCaptureFps(_screenCaptureFps);
+        }
+
+        private static void SetScreenResolutionScale(float scale)
+        {
+            _screenResolutionScale = scale;
+            SettingsMoved?.Invoke();
+            MOTDWorldScreen.ApplyResolutionScale(_screenResolutionScale);
         }
 
         // ─── Settings Panel & Minimize ──────────────────────────────
@@ -1505,160 +1508,71 @@ namespace WebsiteMOTD
             // notice), so toggling its display is all that's needed.
             if (_browserHost != null)
                 _browserHost.style.display = _settingsOpen ? DisplayStyle.None : DisplayStyle.Flex;
-            UpdateSettingsButton();
+            Theme.SetChosen(_settingsBtn, _settingsOpen);
         }
 
-        private static void UpdateSettingsButton()
-        {
-            if (_settingsBtn == null) return;
-            if (_settingsOpen)
-            {
-                _settingsBtn.style.color        = new Color(0.85f, 0.55f, 1.0f);
-                _settingsBtn.style.borderTopWidth    = 0f;
-                _settingsBtn.style.borderBottomWidth = 0f;
-                _settingsBtn.style.borderLeftWidth   = 0f;
-                _settingsBtn.style.borderRightWidth  = 0f;
-            }
-            else
-            {
-                _settingsBtn.style.color        = new Color(0.7f, 0.7f, 0.7f);
-                _settingsBtn.style.borderTopWidth    = 0f;
-                _settingsBtn.style.borderBottomWidth = 0f;
-                _settingsBtn.style.borderLeftWidth   = 0f;
-                _settingsBtn.style.borderRightWidth  = 0f;
-            }
-        }
-
+        /// <summary>
+        /// Minimise to the corner bar, or come back from it.
+        ///
+        /// The page keeps running either way, so a video can be left playing during a
+        /// match. What changes hands is the input: minimising gives it back to the game
+        /// just as closing does, and coming back takes it again. That includes the cursor,
+        /// so the corner bar can only be clicked while one of the game's menus is open.
+        /// Ctrl+F2 always brings the browser back.
+        /// </summary>
         private static void ToggleMinimize()
         {
             _isMinimized = !_isMinimized;
+            if (_overlay != null)
+                _overlay.style.display = _isMinimized ? DisplayStyle.None : DisplayStyle.Flex;
+
             if (_isMinimized)
             {
-                // Hide the main overlay (card + backdrop)
-                if (_overlay != null) _overlay.style.display = DisplayStyle.None;
-                // Build and show floating mini-bar in bottom-right of root
+                // The address bar would go on receiving what is typed in the game.
+                _overlay?.panel?.focusController?.focusedElement?.Blur();
                 BuildAndShowMiniBar();
+                UnblockGameplayInput();
             }
             else
             {
-                // Restore main overlay
-                if (_overlay != null) _overlay.style.display = DisplayStyle.Flex;
                 DestroyMiniBar();
-                if (_minimizeBtn != null) _minimizeBtn.text = "Min";
+                Theme.ResetButtons(_overlay);
+                TakeInput();
             }
+
+            _webView?.SetVisible(!_isMinimized);
         }
 
         private static void BuildAndShowMiniBar()
         {
             DestroyMiniBar();
-            var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            var root = uiManager?.RootVisualElement;
+            var root = PuckCompat.RootVisualElement;
             if (root == null) return;
 
-            _miniBar = new VisualElement();
+            _miniBar = new VisualElement { name = "MOTDMiniBar" };
+            GameGlass.Make(_miniBar);
             _miniBar.style.position = Position.Absolute;
-            _miniBar.style.right    = 20f;
-            _miniBar.style.bottom   = 20f;
-            _miniBar.style.flexDirection   = FlexDirection.Row;
-            _miniBar.style.alignItems      = Align.Center;
-            _miniBar.style.backgroundColor = new Color(0.08f, 0.08f, 0.10f, 0.95f);
-            _miniBar.style.paddingLeft  = 10f;
-            _miniBar.style.paddingRight = 10f;
-            _miniBar.style.paddingTop    = 6f;
-            _miniBar.style.paddingBottom = 6f;
-            _miniBar.style.borderTopLeftRadius    = 8f;
-            _miniBar.style.borderTopRightRadius   = 8f;
-            _miniBar.style.borderBottomLeftRadius  = 8f;
-            _miniBar.style.borderBottomRightRadius = 8f;
-            _miniBar.style.borderTopWidth    = 1f;
-            _miniBar.style.borderBottomWidth = 1f;
-            _miniBar.style.borderLeftWidth   = 1f;
-            _miniBar.style.borderRightWidth  = 1f;
-            _miniBar.style.borderTopColor    = new Color(0.25f, 0.25f, 0.3f);
-            _miniBar.style.borderBottomColor = new Color(0.25f, 0.25f, 0.3f);
-            _miniBar.style.borderLeftColor   = new Color(0.25f, 0.25f, 0.3f);
-            _miniBar.style.borderRightColor  = new Color(0.25f, 0.25f, 0.3f);
+            _miniBar.style.right    = 24f;
+            _miniBar.style.bottom   = 24f;
+            _miniBar.style.flexDirection = FlexDirection.Row;
+            _miniBar.style.alignItems    = Align.Center;
+            Theme.SetPadding(_miniBar, Theme.GAP, Theme.GAP);
 
-            // Mute button \u2014 text label so it renders regardless of font glyph coverage
-            _miniMuteBtn = new Button(ToggleMute);
-            _miniMuteBtn.text    = _isMuted ? "Muted" : "Mute";
-            _miniMuteBtn.tooltip = _isMuted ? "Unmute" : "Mute";
-            _miniMuteBtn.style.fontSize = 12f;
-            _miniMuteBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            _miniMuteBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _miniMuteBtn.style.backgroundColor = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.25f, 0.25f, 0.3f);
-            _miniMuteBtn.style.color = _isMuted ? new Color(1f, 0.7f, 0.7f) : Color.white;
-            _miniMuteBtn.style.borderTopWidth = _miniMuteBtn.style.borderBottomWidth =
-                _miniMuteBtn.style.borderLeftWidth = _miniMuteBtn.style.borderRightWidth = 0f;
-            _miniMuteBtn.style.borderTopLeftRadius = _miniMuteBtn.style.borderTopRightRadius =
-                _miniMuteBtn.style.borderBottomLeftRadius = _miniMuteBtn.style.borderBottomRightRadius = 4f;
-            _miniMuteBtn.style.paddingLeft = _miniMuteBtn.style.paddingRight = 8f;
-            _miniMuteBtn.style.paddingTop  = _miniMuteBtn.style.paddingBottom = 2f;
-            _miniMuteBtn.style.height = 26f;
-            _miniMuteBtn.style.marginRight = 6f;
-            // Keep in sync with global mute state — mutate on toggle
-            Action<float> _;  // unused setter
-            AddCustomSlider(_miniBar, 80f, _isMuted ? 0f : _globalVolume,
-                onChange: v =>
-                {
-                    _globalVolume = v;
-                    if (_isMuted) { _isMuted = false; UpdateMuteButton(); }
-                    _volumeSliderSetter?.Invoke(v);
-                    ApplyAllVolumes();
-                    SaveSettings();
-                },
-                setter: out _);
-            _miniBar.Insert(0, _miniMuteBtn); // mute goes before the slider
-
-            // Maximize button \u2014 text label so it renders regardless of font glyph coverage
-            var maxBtn = new Button(ToggleMinimize);
-            maxBtn.text    = "Max";
-            maxBtn.tooltip = "Maximize";
-            maxBtn.style.fontSize   = 12f;
-            maxBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            maxBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            maxBtn.style.color      = Color.white;
-            maxBtn.style.backgroundColor = new Color(0.25f, 0.25f, 0.3f);
-            maxBtn.style.borderTopWidth = maxBtn.style.borderBottomWidth =
-                maxBtn.style.borderLeftWidth = maxBtn.style.borderRightWidth = 0f;
-            maxBtn.style.borderTopLeftRadius = maxBtn.style.borderTopRightRadius =
-                maxBtn.style.borderBottomLeftRadius = maxBtn.style.borderBottomRightRadius = 4f;
-            maxBtn.style.paddingLeft = maxBtn.style.paddingRight = 8f;
-            maxBtn.style.paddingTop  = maxBtn.style.paddingBottom = 2f;
-            maxBtn.style.height    = 26f;
-            maxBtn.style.marginLeft = 6f;
-            _miniBar.Add(maxBtn);
-
-            // Close button
-            var miniClose = new Button(Hide);
-            miniClose.text    = "Close";
-            miniClose.tooltip = "Close";
-            miniClose.style.fontSize = 12f;
-            miniClose.style.unityFontStyleAndWeight = FontStyle.Bold;
-            miniClose.style.unityTextAlign = TextAnchor.MiddleCenter;
-            miniClose.style.color    = Color.white;
-            miniClose.style.backgroundColor = new Color(0.5f, 0.2f, 0.2f);
-            miniClose.style.borderTopWidth = miniClose.style.borderBottomWidth =
-                miniClose.style.borderLeftWidth = miniClose.style.borderRightWidth = 0f;
-            miniClose.style.borderTopLeftRadius = miniClose.style.borderTopRightRadius =
-                miniClose.style.borderBottomLeftRadius = miniClose.style.borderBottomRightRadius = 4f;
-            miniClose.style.paddingLeft = miniClose.style.paddingRight = 8f;
-            miniClose.style.paddingTop  = miniClose.style.paddingBottom = 2f;
-            miniClose.style.height    = 26f;
-            miniClose.style.marginLeft = 2f;
-            _miniBar.Add(miniClose);
+            Label wayBack = Theme.MakeLabel("Browser: Ctrl+F2", Theme.TEXT_SMALL, Theme.TextPrimary);
+            wayBack.style.marginLeft = wayBack.style.marginRight = Theme.GAP;
+            _miniBar.Add(wayBack);
+            _miniBar.Add(MakeMuteButton());
+            _miniBar.Add(MakeVolumeSlider());
+            _miniBar.Add(Theme.MakeButton("Max", ToggleMinimize));
+            _miniBar.Add(Theme.MakeButton("Close", Hide));
 
             root.Add(_miniBar);
         }
 
         private static void DestroyMiniBar()
         {
-            if (_miniBar != null)
-            {
-                _miniBar.RemoveFromHierarchy();
-                _miniBar = null;
-            }
-            _miniMuteBtn = null;
+            _miniBar?.RemoveFromHierarchy();
+            _miniBar = null;
         }
 
         private static void ApplyWebViewZoom()
@@ -1674,263 +1588,70 @@ namespace WebsiteMOTD
         {
             _settingsPanel = new VisualElement();
             _settingsPanel.name = "MOTDSettings";
-            _settingsPanel.style.flexGrow = 1f;
+            Theme.TakeShare(_settingsPanel, 1f);
+            _settingsPanel.style.alignItems = Align.Center;
             _settingsPanel.style.display  = DisplayStyle.None;
-            _settingsPanel.style.backgroundColor = new Color(0.10f, 0.10f, 0.12f);
             body.Add(_settingsPanel);
 
-            var scroll = new ScrollView(ScrollViewMode.Vertical);
-            scroll.style.flexGrow = 1f;
+            ScrollView scroll = Theme.MakeScrollView();
+            scroll.style.width = Length.Percent(100f);
+            scroll.style.maxWidth = 900f;
+            Theme.SetPadding(scroll.contentContainer, Theme.PAD, Theme.PAD);
             _settingsPanel.Add(scroll);
 
-            var inner = scroll.contentContainer;
-            inner.style.paddingLeft   = 48f;
-            inner.style.paddingRight  = 48f;
-            inner.style.paddingTop    = 32f;
-            inner.style.paddingBottom = 48f;
-            inner.style.maxWidth  = 820f;
-            inner.style.alignSelf = Align.Center;
+            VisualElement display = Theme.MakeSection(scroll, "Display");
+            AddSliderRow(display, "Page zoom", "How big the page is drawn, from 50% to 200%.",
+                () => (_zoomLevel - 0.5f) / 1.5f, v => SetZoom(0.5f + v * 1.5f),
+                () => Mathf.RoundToInt(_zoomLevel * 100f) + "%");
+            AddSwitchRow(display, "Level screens",
+                "The video screens at the rink.",
+                () => !_screensDisabled, ToggleScreens);
+            AddSliderRow(display, "Screen frame rate",
+                "For the screens at the rink. Higher is smoother if your CPU keeps up, lower is steadier on weaker machines.",
+                () => (_screenCaptureFps - 30f) / 110f, v => SetScreenCaptureFps(30f + v * 110f),   // 30 to 140
+                () => _screenCaptureFps + " fps");
+            AddSliderRow(display, "Screen resolution",
+                "How sharp the screens at the rink are. Lower leaves the CPU more room to hold the frame rate.",
+                () => (_screenResolutionScale - 0.4f) / 0.6f, v => SetScreenResolutionScale(0.4f + v * 0.6f),   // 0.4 to 1.0
+                () => Mathf.RoundToInt(1080f * _screenResolutionScale) + "p");
 
-            // ── Page header ──────────────────────────────────────────
-            var pageHeader = new Label("\u2699  Browser Settings");
-            pageHeader.style.fontSize = 22f;
-            pageHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
-            pageHeader.style.color = Color.white;
-            pageHeader.style.marginBottom = 28f;
-            inner.Add(pageHeader);
-
-            // ════════════════════════════════════════════════════════
-            // DISPLAY
-            // ════════════════════════════════════════════════════════
-            AddSettingsSectionHeader(inner, "DISPLAY");
-
-            // Page Zoom
-            AddSettingsRow(inner, "Page Zoom",
-                "Scale page content in WebView mode. 100% = default size.",
-                container =>
-                {
-                    var zoomLabel = new Label(Mathf.RoundToInt(_zoomLevel * 100f) + "%");
-                    zoomLabel.style.fontSize = 13f;
-                    zoomLabel.style.color    = Color.white;
-                    zoomLabel.style.width    = 42f;
-                    zoomLabel.style.unityTextAlign = TextAnchor.MiddleRight;
-                    zoomLabel.style.marginLeft = 10f;
-
-                    float initZoom = (_zoomLevel - 0.5f) / 1.5f;
-                    AddCustomSlider(container, 200f, initZoom,
-                        onChange: v =>
-                        {
-                            _zoomLevel = 0.5f + v * 1.5f;
-                            zoomLabel.text = Mathf.RoundToInt(_zoomLevel * 100f) + "%";
-                            ApplyWebViewZoom();
-                            SaveSettings();
-                        },
-                        setter: out _zoomSliderSetter);
-                    container.Add(zoomLabel);
-                });
-
-            // Zoom min/max labels
-            var zHint50  = new Label("50%");
-            var zHint200 = new Label("200%");
-            var zoomHints = new VisualElement();
-            zoomHints.style.flexDirection = FlexDirection.Row;
-            zoomHints.style.justifyContent = Justify.SpaceBetween;
-            zoomHints.style.marginBottom = 6f;
-            zHint50.style.fontSize = 11f; zHint50.style.color = new Color(0.45f, 0.45f, 0.5f);
-            zHint200.style.fontSize = 11f; zHint200.style.color = new Color(0.45f, 0.45f, 0.5f);
-            zoomHints.Add(zHint50); zoomHints.Add(zHint200);
-            inner.Add(zoomHints);
-
-            // Level Screens
-            AddSettingsRow(inner, "Level Screens",
-                "Show or hide the video screens displayed on the in-game rink.",
-                container =>
-                {
-                    _screenToggleBtn = new Button(ToggleScreens);
-                    _screenToggleBtn.text    = _screensDisabled ? "Screens Off" : "Screens On";
-                    _screenToggleBtn.tooltip = _screensDisabled ? "Enable Screens" : "Disable Screens";
-                    _screenToggleBtn.style.fontSize    = 13f;
-                    _screenToggleBtn.style.color       = Color.white;
-                    _screenToggleBtn.style.paddingLeft  = 16f;
-                    _screenToggleBtn.style.paddingRight = 16f;
-                    _screenToggleBtn.style.paddingTop    = 7f;
-                    _screenToggleBtn.style.paddingBottom = 7f;
-                    _screenToggleBtn.style.backgroundColor = _screensDisabled
-                        ? new Color(0.5f, 0.15f, 0.15f) : new Color(0.15f, 0.42f, 0.22f);
-                    _screenToggleBtn.style.borderTopLeftRadius    = 4f;
-                    _screenToggleBtn.style.borderTopRightRadius   = 4f;
-                    _screenToggleBtn.style.borderBottomLeftRadius  = 4f;
-                    _screenToggleBtn.style.borderBottomRightRadius = 4f;
-                    _screenToggleBtn.style.borderTopWidth    = 0f;
-                    _screenToggleBtn.style.borderBottomWidth = 0f;
-                    _screenToggleBtn.style.borderLeftWidth   = 0f;
-                    _screenToggleBtn.style.borderRightWidth  = 0f;
-                    _screenToggleBtn.RegisterCallback<MouseEnterEvent>(e =>
-                        _screenToggleBtn.style.backgroundColor = _screensDisabled
-                            ? new Color(0.65f, 0.22f, 0.22f) : new Color(0.22f, 0.55f, 0.3f));
-                    _screenToggleBtn.RegisterCallback<MouseLeaveEvent>(e =>
-                        _screenToggleBtn.style.backgroundColor = _screensDisabled
-                            ? new Color(0.5f, 0.15f, 0.15f) : new Color(0.15f, 0.42f, 0.22f));
-                    container.Add(_screenToggleBtn);
-                });
-
-            // Screen Frame Rate (in-rink video screens)
-            AddSettingsRow(inner, "Screen Frame Rate",
-                "Capture rate for the in-rink video screens. Higher is smoother if your CPU keeps up; lower is steadier on weaker machines.",
-                container =>
-                {
-                    var fpsLabel = new Label(_screenCaptureFps + " fps");
-                    fpsLabel.style.fontSize = 13f;
-                    fpsLabel.style.color    = Color.white;
-                    fpsLabel.style.width    = 52f;
-                    fpsLabel.style.unityTextAlign = TextAnchor.MiddleRight;
-                    fpsLabel.style.marginLeft = 10f;
-
-                    float initFps = (_screenCaptureFps - 30f) / 110f; // 30–140 fps → 0–1
-                    AddCustomSlider(container, 200f, initFps,
-                        onChange: v =>
-                        {
-                            _screenCaptureFps = Mathf.Clamp(Mathf.RoundToInt(30f + v * 110f), 30, 140);
-                            fpsLabel.text = _screenCaptureFps + " fps";
-                            MOTDWorldScreen.ApplyCaptureFps(_screenCaptureFps);
-                            SaveSettings();
-                        },
-                        setter: out _);
-                    container.Add(fpsLabel);
-                });
-
-            // Screen Resolution (in-rink video screens)
-            AddSettingsRow(inner, "Screen Resolution",
-                "Capture sharpness for the in-rink video screens. Lower frees up CPU so the target frame rate is easier to hold on weaker machines.",
-                container =>
-                {
-                    var resLabel = new Label(Mathf.RoundToInt(1080f * _screenResolutionScale) + "p");
-                    resLabel.style.fontSize = 13f;
-                    resLabel.style.color    = Color.white;
-                    resLabel.style.width    = 52f;
-                    resLabel.style.unityTextAlign = TextAnchor.MiddleRight;
-                    resLabel.style.marginLeft = 10f;
-
-                    float initRes = (_screenResolutionScale - 0.4f) / 0.6f; // 0.4–1.0 → 0–1
-                    AddCustomSlider(container, 200f, initRes,
-                        onChange: v =>
-                        {
-                            _screenResolutionScale = Mathf.Clamp(0.4f + v * 0.6f, 0.4f, 1.0f);
-                            resLabel.text = Mathf.RoundToInt(1080f * _screenResolutionScale) + "p";
-                            MOTDWorldScreen.ApplyResolutionScale(_screenResolutionScale);
-                            SaveSettings();
-                        },
-                        setter: out _);
-                    container.Add(resLabel);
-                });
-
-            // ════════════════════════════════════════════════════════
-            // PLAYBACK
-            // ════════════════════════════════════════════════════════
-            AddSettingsSectionHeader(inner, "PLAYBACK", firstSection: false);
-
-            // Master Volume
-            AddSettingsRow(inner, "Master Volume",
-                "Controls media volume for in-browser video and level screens.",
-                container =>
-                {
-                    var volLabel = new Label(Mathf.RoundToInt(_globalVolume * 100f) + "%");
-                    volLabel.style.fontSize = 13f;
-                    volLabel.style.color    = Color.white;
-                    volLabel.style.width    = 42f;
-                    volLabel.style.unityTextAlign = TextAnchor.MiddleRight;
-                    volLabel.style.marginLeft = 10f;
-
-                    Action<float> _;
-                    AddCustomSlider(container, 200f, _globalVolume,
-                        onChange: v =>
-                        {
-                            _globalVolume = v;
-                            volLabel.text = Mathf.RoundToInt(v * 100f) + "%";
-                            if (_isMuted) { _isMuted = false; UpdateMuteButton(); }
-                            _volumeSliderSetter?.Invoke(v);
-                            ApplyAllVolumes();
-                            SaveSettings();
-                        },
-                        setter: out _);
-                    container.Add(volLabel);
-                });
-
-            // Mute
-            AddSettingsRow(inner, "Audio Mute",
-                "Mute or unmute all media playback including level screens.",
-                container =>
-                {
-                    Color muteAccent = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.18f, 0.25f, 0.35f);
-                    _muteSettingsBtn = CreateStyledButton(
-                        _isMuted ? "Muted" : "Unmuted",
-                        muteAccent, ToggleMute);
-                    _muteSettingsBtn.style.color = _isMuted ? new Color(1f, 0.4f, 0.4f) : new Color(0.75f, 0.75f, 0.8f);
-                    container.Add(_muteSettingsBtn);
-                });
+            VisualElement sound = Theme.MakeSection(scroll, "Sound");
+            AddSliderRow(sound, "Volume", "For the page and for the screens at the rink.",
+                HeardVolume, SetVolume,
+                () => Mathf.RoundToInt(HeardVolume() * 100f) + "%");
+            AddSwitchRow(sound, "Mute", "No sound from either of them.", () => _isMuted, ToggleMute);
         }
 
-        private static void AddSettingsSectionHeader(VisualElement parent, string title, bool firstSection = true)
+        /// <summary>
+        /// A slider with its value written beside it. <paramref name="get"/> and
+        /// <paramref name="set"/> go from 0 to 1.
+        /// </summary>
+        private static void AddSliderRow(VisualElement section, string title, string description,
+            Func<float> get, Action<float> set, Func<string> value)
         {
-            if (!firstSection)
-            {
-                var sep = new VisualElement();
-                sep.style.height = 1f;
-                sep.style.backgroundColor = new Color(0.22f, 0.22f, 0.28f);
-                sep.style.marginTop    = 24f;
-                sep.style.marginBottom = 20f;
-                parent.Add(sep);
-            }
-            var label = new Label(title);
-            label.style.fontSize = 11f;
-            label.style.unityFontStyleAndWeight = FontStyle.Bold;
-            label.style.color = new Color(0.5f, 0.5f, 0.6f);
-            label.style.marginBottom = 16f;
-            label.style.unityTextAlign = TextAnchor.MiddleLeft;
-            parent.Add(label);
+            VisualElement row = Theme.MakeRow();
+            row.Add(Theme.MakeRowText(title, description));
+            row.Add(MakeSlider(Theme.SLIDER_W, get, set));
+
+            Label shown = Theme.MakeLabel("", Theme.TEXT_SMALL, Theme.TextPrimary);
+            shown.style.width = Theme.VALUE_W;
+            shown.style.marginLeft = Theme.GAP;
+            shown.style.flexShrink = 0f;
+            shown.style.unityTextAlign = TextAnchor.MiddleCenter;
+            KeepCurrent(shown, () => shown.text = value());
+            row.Add(shown);
+            section.Add(row);
         }
 
-        private static void AddSettingsRow(VisualElement parent, string label, string description,
-            Action<VisualElement> buildControl)
+        private static void AddSwitchRow(VisualElement section, string title, string description,
+            Func<bool> get, Action toggle)
         {
-            var row = new VisualElement();
-            row.style.flexDirection  = FlexDirection.Row;
-            row.style.alignItems     = Align.Center;
-            row.style.justifyContent = Justify.SpaceBetween;
-            row.style.marginBottom   = 22f;
-            parent.Add(row);
-
-            // Left column: name + description
-            var leftCol = new VisualElement();
-            leftCol.style.flexGrow   = 1f;
-            leftCol.style.flexShrink = 1f;
-            leftCol.style.marginRight = 28f;
-            row.Add(leftCol);
-
-            var nameLabel = new Label(label);
-            nameLabel.style.fontSize = 15f;
-            nameLabel.style.color    = new Color(0.92f, 0.92f, 0.95f);
-            nameLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
-            nameLabel.style.marginBottom = 2f;
-            leftCol.Add(nameLabel);
-
-            if (!string.IsNullOrEmpty(description))
-            {
-                var descLabel = new Label(description);
-                descLabel.style.fontSize   = 12f;
-                descLabel.style.color      = new Color(0.55f, 0.55f, 0.62f);
-                descLabel.style.whiteSpace = WhiteSpace.Normal;
-                leftCol.Add(descLabel);
-            }
-
-            // Right column: control
-            var ctrl = new VisualElement();
-            ctrl.style.flexShrink   = 0f;
-            ctrl.style.flexDirection = FlexDirection.Row;
-            ctrl.style.alignItems   = Align.Center;
-            row.Add(ctrl);
-
-            buildControl(ctrl);
+            VisualElement row = Theme.MakeRow();
+            row.Add(Theme.MakeRowText(title, description));
+            Button b = Theme.MakeSwitch(get, toggle, out Action refresh);
+            KeepCurrent(b, refresh);
+            row.Add(b);
+            section.Add(row);
         }
 
         // ─── Site Confirmation Dialog ───────────────────────────────
@@ -1954,7 +1675,7 @@ namespace WebsiteMOTD
             if (_trustedDomains != null) return;
             _trustedDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            if (Plugin.IsDedicatedServer()) return; // client-only file
+            if (Plugin.IsHeadless()) return; // client-only file
 
             ClientConfig.EnsureLoaded();
             foreach (string d in ClientConfig.TrustedSites)
@@ -1982,7 +1703,7 @@ namespace WebsiteMOTD
         public static void EnsureSettingsLoaded()
         {
             if (_settingsLoaded) return;
-            if (Plugin.IsDedicatedServer()) return; // client-only config
+            if (Plugin.IsHeadless()) return; // client-only config
 
             ClientConfig.EnsureLoaded();
             _globalVolume          = ClientConfig.Volume;
@@ -2003,8 +1724,8 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// True if the player opted out of all MOTD web content by denying the join
-        /// dialog. Read by Plugin to suppress the auto-overlay and the in-world
+        /// True if the player opted out of all MOTD web content from the join dialog.
+        /// Read by Plugin to suppress the auto-overlay and the in-world
         /// screens/theatre. False on dedicated servers (no client config).
         /// </summary>
         public static bool IsOptedOut
@@ -2013,7 +1734,7 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Persist a new opt-out state and apply it immediately. Denying tears down any
+        /// Persist a new opt-out state and apply it immediately. Opting out tears down any
         /// live in-world screens/theatre; opening a site respawns them on the next
         /// world-screen refresh. No-op if the state is unchanged.
         /// </summary>
@@ -2031,7 +1752,7 @@ namespace WebsiteMOTD
 
         private static void SaveSettings()
         {
-            if (Plugin.IsDedicatedServer()) return; // client-only config
+            if (Plugin.IsHeadless()) return; // client-only config
             // Single disk write for all settings fields (batched save).
             ClientConfig.SaveSettings(_globalVolume, _isMuted, _screensDisabled, _zoomLevel,
                                       _screenCaptureFps, _screenResolutionScale);
@@ -2039,224 +1760,96 @@ namespace WebsiteMOTD
 
         private static void ShowConfirmDialog(string url, string domain)
         {
-            var uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            var root = uiManager?.RootVisualElement;
+            var root = PuckCompat.RootVisualElement;
             if (root == null) return;
 
             _confirmOverlay?.RemoveFromHierarchy();
 
-            // Full-screen dark backdrop
-            _confirmOverlay = new VisualElement();
-            _confirmOverlay.style.position = Position.Absolute;
-            _confirmOverlay.style.left = 0f;
-            _confirmOverlay.style.top = 0f;
-            _confirmOverlay.style.right = 0f;
-            _confirmOverlay.style.bottom = 0f;
-            _confirmOverlay.style.alignItems = Align.Center;
-            _confirmOverlay.style.justifyContent = Justify.Center;
-            _confirmOverlay.style.backgroundColor = new Color(0f, 0f, 0f, 0.85f);
+            // The game darkens the rink behind this. The browser it leaves as it is.
+            _confirmOverlay = Theme.MakeOverlay("MOTDConfirm");
+            if (_isVisible && !_isMinimized) _confirmOverlay.style.backgroundColor = Theme.ModalBackdrop;
+            else if (!GameGlass.DimsScene)   _confirmOverlay.style.backgroundColor = Theme.Backdrop;
 
-            // Dialog card
-            var dialog = new VisualElement();
-            dialog.style.width = 520f;
-            dialog.style.backgroundColor = new Color(0.12f, 0.12f, 0.14f, 0.98f);
-            dialog.style.borderTopLeftRadius = 10f;
-            dialog.style.borderTopRightRadius = 10f;
-            dialog.style.borderBottomLeftRadius = 10f;
-            dialog.style.borderBottomRightRadius = 10f;
-            dialog.style.paddingLeft = 28f;
-            dialog.style.paddingRight = 28f;
-            dialog.style.paddingTop = 24f;
-            dialog.style.paddingBottom = 24f;
-            dialog.style.borderTopWidth = 1f;
-            dialog.style.borderBottomWidth = 1f;
-            dialog.style.borderLeftWidth = 1f;
-            dialog.style.borderRightWidth = 1f;
-            dialog.style.borderTopColor = new Color(0.35f, 0.35f, 0.4f);
-            dialog.style.borderBottomColor = new Color(0.35f, 0.35f, 0.4f);
-            dialog.style.borderLeftColor = new Color(0.35f, 0.35f, 0.4f);
-            dialog.style.borderRightColor = new Color(0.35f, 0.35f, 0.4f);
+            VisualElement dialog = Theme.MakeWindow();
+            dialog.style.width = 640f;
             _confirmOverlay.Add(dialog);
+            dialog.Add(Theme.MakeHeader("Open a web page?"));
 
-            // Shield icon + title
-            var title = new Label("In Game WebView Confirmation");
-            title.style.fontSize = 20f;
-            title.style.color = new Color(1f, 1f, 1f);
-            title.style.unityFontStyleAndWeight = FontStyle.Bold;
-            title.style.unityTextAlign = TextAnchor.MiddleCenter;
-            title.style.marginBottom = 16f;
-            dialog.Add(title);
+            var words = new VisualElement();
+            Theme.SetPadding(words, Theme.PAD, Theme.PAD);
+            words.style.paddingBottom = 0f;
+            dialog.Add(words);
 
-            // Warning message — note the destination differs by platform. The inline
-            // WebView only works on Windows, so other platforms fall back to the
-            // Steam overlay browser (handled in ShowConfirmed).
+            // Note the destination differs by platform. The inline WebView only works on
+            // Windows, so other platforms fall back to the Steam overlay browser (handled
+            // in ShowConfirmed).
             string destination = MOTDWebView.IsSupportedPlatform()
                 ? "in the MOTD browser"
                 : "in the Steam overlay browser";
-            var msg = new Label("The server wants to open a webpage " + destination + ":");
-            msg.style.fontSize = 14f;
-            msg.style.color = new Color(0.8f, 0.8f, 0.8f);
-            msg.style.whiteSpace = WhiteSpace.Normal;
-            msg.style.marginBottom = 10f;
-            dialog.Add(msg);
+            words.Add(Theme.MakeText("The server wants to open this page " + destination + ":", Theme.TextPrimary));
 
-            // URL display
-            var urlLabel = new Label(url);
-            urlLabel.style.fontSize = 13f;
-            urlLabel.style.color = new Color(0.5f, 0.8f, 1f);
-            urlLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
-            urlLabel.style.whiteSpace = WhiteSpace.Normal;
-            urlLabel.style.overflow = Overflow.Hidden;
-            urlLabel.style.backgroundColor = new Color(0.06f, 0.06f, 0.08f);
-            urlLabel.style.borderTopLeftRadius = 4f;
-            urlLabel.style.borderTopRightRadius = 4f;
-            urlLabel.style.borderBottomLeftRadius = 4f;
-            urlLabel.style.borderBottomRightRadius = 4f;
-            urlLabel.style.paddingLeft = 10f;
-            urlLabel.style.paddingRight = 10f;
-            urlLabel.style.paddingTop = 8f;
-            urlLabel.style.paddingBottom = 8f;
-            urlLabel.style.marginBottom = 12f;
-            dialog.Add(urlLabel);
+            // The address is the server's, so markup in it is shown and not drawn.
+            Label address = Theme.MakeText(url, Theme.TextPrimary);
+            address.enableRichText = false;
+            address.style.backgroundColor = Theme.Well;
+            address.style.overflow = Overflow.Hidden;
+            address.style.marginTop = Theme.GAP;
+            address.style.marginBottom = Theme.PAD;
+            Theme.SetPadding(address, Theme.PAD, Theme.GAP);
+            words.Add(address);
 
-            // Rules-agreement notice. Either button (Open Website or Deny) closes the
-            // MOTD and is treated as the player acknowledging the server rules — make
-            // that explicit so it can't be missed.
-            var rulesNotice = new Label("By clicking Open Website or Deny, you acknowledge that you have read and agree to the server rules.");
-            rulesNotice.style.fontSize = 12f;
-            rulesNotice.style.color = new Color(1f, 0.85f, 0.4f);
-            rulesNotice.style.unityFontStyleAndWeight = FontStyle.Bold;
-            rulesNotice.style.whiteSpace = WhiteSpace.Normal;
-            rulesNotice.style.unityTextAlign = TextAnchor.MiddleCenter;
-            rulesNotice.style.backgroundColor = new Color(0.18f, 0.14f, 0.06f);
-            rulesNotice.style.borderTopLeftRadius = 4f;
-            rulesNotice.style.borderTopRightRadius = 4f;
-            rulesNotice.style.borderBottomLeftRadius = 4f;
-            rulesNotice.style.borderBottomRightRadius = 4f;
-            rulesNotice.style.paddingLeft = 10f;
-            rulesNotice.style.paddingRight = 10f;
-            rulesNotice.style.paddingTop = 8f;
-            rulesNotice.style.paddingBottom = 8f;
-            rulesNotice.style.marginBottom = 16f;
-            dialog.Add(rulesNotice);
-
-            // "Don't ask again" toggle. We draw the checkbox ourselves
-            // because Unity's built-in Toggle renders an invisible box on
-            // this dark dialog (its default background image doesn't
-            // contrast with the theme — only the checkmark shows through).
             bool dontAskAgain = false;
-            var toggleRow = new VisualElement();
-            toggleRow.style.flexDirection = FlexDirection.Row;
-            toggleRow.style.alignItems = Align.Center;
-            toggleRow.style.marginBottom = 20f;
+            VisualElement remember = Theme.MakeRow();
+            VisualElement question = Theme.MakeRowText("Don't ask again", domain);
+            question.Query<Label>().ForEach(l => l.enableRichText = false);
+            remember.Add(question);
+            remember.Add(Theme.MakeSwitch(() => dontAskAgain, () => dontAskAgain = !dontAskAgain, out _));
+            words.Add(remember);
 
-            var checkBox = new VisualElement();
-            checkBox.style.width = 18f;
-            checkBox.style.height = 18f;
-            checkBox.style.marginRight = 10f;
-            checkBox.style.backgroundColor = new Color(0.18f, 0.18f, 0.22f);
-            checkBox.style.borderTopWidth = 1f;
-            checkBox.style.borderBottomWidth = 1f;
-            checkBox.style.borderLeftWidth = 1f;
-            checkBox.style.borderRightWidth = 1f;
-            checkBox.style.borderTopColor = new Color(0.6f, 0.6f, 0.65f);
-            checkBox.style.borderBottomColor = new Color(0.6f, 0.6f, 0.65f);
-            checkBox.style.borderLeftColor = new Color(0.6f, 0.6f, 0.65f);
-            checkBox.style.borderRightColor = new Color(0.6f, 0.6f, 0.65f);
-            checkBox.style.borderTopLeftRadius = 3f;
-            checkBox.style.borderTopRightRadius = 3f;
-            checkBox.style.borderBottomLeftRadius = 3f;
-            checkBox.style.borderBottomRightRadius = 3f;
-            checkBox.style.alignItems = Align.Center;
-            checkBox.style.justifyContent = Justify.Center;
+            // Rules-agreement notice. Every button here closes the MOTD and is treated as
+            // the player acknowledging the server rules — make that explicit so it can't
+            // be missed.
+            Label rules = Theme.MakeText("By continuing, you acknowledge that you have read and agree to the server rules.", Theme.TextPrimary);
+            rules.style.marginTop = Theme.GAP;
+            words.Add(rules);
 
-            var checkMark = new Label("✓");
-            checkMark.style.color = new Color(0.4f, 0.9f, 0.5f);
-            checkMark.style.fontSize = 14f;
-            checkMark.style.unityFontStyleAndWeight = FontStyle.Bold;
-            checkMark.style.unityTextAlign = TextAnchor.MiddleCenter;
-            checkMark.style.display = DisplayStyle.None;
-            checkMark.pickingMode = PickingMode.Ignore;
-            checkBox.Add(checkMark);
+            VisualElement footer = Theme.MakeFooter();
+            dialog.Add(footer);
 
-            Action toggleCheck = () =>
+            // Opting out covers ALL MOTD web content: no auto-overlay on future joins, and
+            // the in-world screens/theatre are torn down now. Persisted until they choose
+            // to open a site again. That is a lot more than turning down one page, so it
+            // is a button of its own and says what it does.
+            Button optOut = Theme.MakeFooterButton("Deny & opt out", () =>
             {
-                dontAskAgain = !dontAskAgain;
-                checkMark.style.display = dontAskAgain ? DisplayStyle.Flex : DisplayStyle.None;
-                checkBox.style.borderTopColor    = dontAskAgain ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.6f, 0.6f, 0.65f);
-                checkBox.style.borderBottomColor = dontAskAgain ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.6f, 0.6f, 0.65f);
-                checkBox.style.borderLeftColor   = dontAskAgain ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.6f, 0.6f, 0.65f);
-                checkBox.style.borderRightColor  = dontAskAgain ? new Color(0.4f, 0.9f, 0.5f) : new Color(0.6f, 0.6f, 0.65f);
-            };
-            checkBox.RegisterCallback<ClickEvent>(_ => toggleCheck());
-            toggleRow.Add(checkBox);
+                Plugin.Log("User denied MOTD and opted out of web content: " + url);
+                SetOptedOut(true);
+                CloseConfirmDialog();
+            });
+            optOut.style.marginLeft = 0f;
+            footer.Add(optOut);
+            footer.Add(Theme.MakeSpacer());
 
-            var toggleLabel = new Label("Don't ask again for " + domain);
-            toggleLabel.style.fontSize = 13f;
-            toggleLabel.style.color = new Color(0.7f, 0.7f, 0.7f);
-            // Clicking the label also toggles — matches how native checkboxes behave.
-            toggleLabel.RegisterCallback<ClickEvent>(_ => toggleCheck());
-            toggleRow.Add(toggleLabel);
-            dialog.Add(toggleRow);
+            // This page, this time. Nothing is saved, and the next join asks again.
+            footer.Add(Theme.MakeFooterButton("Deny", () =>
+            {
+                Plugin.Log("User denied MOTD for: " + url);
+                CloseConfirmDialog();
+            }));
 
-            // Button row
-            var btnRow = new VisualElement();
-            btnRow.style.flexDirection = FlexDirection.Row;
-            btnRow.style.justifyContent = Justify.Center;
-
-            // Allow button
-            var allowBtn = CreateStyledButton("Open Website", new Color(0.2f, 0.5f, 0.3f), () =>
+            footer.Add(Theme.MakeFooterButton("Open", () =>
             {
                 if (dontAskAgain)
                     SaveTrustedDomain(domain);
                 _confirmOverlay?.RemoveFromHierarchy();
                 _confirmOverlay = null;
                 ShowConfirmed(url);
-            });
-            allowBtn.style.paddingLeft = 24f;
-            allowBtn.style.paddingRight = 24f;
-            allowBtn.style.paddingTop = 10f;
-            allowBtn.style.paddingBottom = 10f;
-            allowBtn.style.height = 38f;
-            allowBtn.style.fontSize = 15f;
-            allowBtn.style.marginRight = 12f;
-            btnRow.Add(allowBtn);
+            }, primary: true));
 
-            // Deny button
-            var denyBtn = CreateStyledButton("Deny", new Color(0.5f, 0.2f, 0.2f), () =>
-            {
-                Plugin.Log("User denied MOTD for: " + url);
-                // Denying opts the player out of ALL MOTD web content: no auto-overlay
-                // on future joins, and the in-world screens/theatre are torn down now.
-                // Persisted until they choose to open a site again.
-                SetOptedOut(true);
-                _confirmOverlay?.RemoveFromHierarchy();
-                _confirmOverlay = null;
-                if (!_isVisible)
-                {
-                    DestroyEscPoller();
-                    UnblockGameplayInput();
-                }
-            });
-            denyBtn.style.paddingLeft = 24f;
-            denyBtn.style.paddingRight = 24f;
-            denyBtn.style.paddingTop = 10f;
-            denyBtn.style.paddingBottom = 10f;
-            denyBtn.style.height = 38f;
-            denyBtn.style.fontSize = 15f;
-            btnRow.Add(denyBtn);
-
-            dialog.Add(btnRow);
-
-            UnityEngine.Cursor.visible = true;
-            UnityEngine.Cursor.lockState = CursorLockMode.None;
             root.Add(_confirmOverlay);
-            EnsureEscPoller();
-            // Block gameplay input + dismiss any open chat right away — the dialog
-            // is modal, so we don't want stick input or chat keys leaking through
-            // while the player is deciding whether to open the page.
-            BlockGameplayInput();
-            DismissOpenChatInput();
+            // Right away — the dialog is modal, so we don't want stick input or chat keys
+            // leaking through while the player is deciding whether to open the page.
+            TakeInput();
         }
 
         private static void TryOpenSteamBrowser(string url)
@@ -2291,37 +1884,15 @@ namespace WebsiteMOTD
 
         private static void Build()
         {
-            _overlay = new VisualElement();
-            _overlay.name = "MOTDOverlay";
-            _overlay.style.position = Position.Absolute;
-            _overlay.style.left   = 0f;
-            _overlay.style.top    = 0f;
-            _overlay.style.right  = 0f;
-            _overlay.style.bottom = 0f;
-            _overlay.style.alignItems     = Align.Center;
-            _overlay.style.justifyContent = Justify.Center;
-            _overlay.style.backgroundColor = new Color(0f, 0f, 0f, 0.75f);
+            // No colour of its own: the game darkens the rink behind the window.
+            _overlay = Theme.MakeOverlay("MOTDOverlay");
+            if (!GameGlass.DimsScene) _overlay.style.backgroundColor = Theme.Backdrop;
 
-            var card = new VisualElement();
-            card.style.width  = new Length(88f, LengthUnit.Percent);
-            card.style.maxWidth  = 1600f;
-            card.style.height = new Length(88f, LengthUnit.Percent);
-            card.style.backgroundColor       = new Color(0.10f, 0.10f, 0.12f, 0.98f);
-            card.style.borderTopLeftRadius    = 10f;
-            card.style.borderTopRightRadius   = 10f;
-            card.style.borderBottomLeftRadius  = 10f;
-            card.style.borderBottomRightRadius = 10f;
+            VisualElement card = Theme.MakeWindow();
+            card.style.width    = Length.Percent(88f);
+            card.style.maxWidth = 1600f;
+            card.style.height   = Length.Percent(88f);
             card.style.flexDirection = FlexDirection.Column;
-            card.style.overflow = Overflow.Hidden;
-            card.style.borderTopWidth    = 1f;
-            card.style.borderBottomWidth = 1f;
-            card.style.borderLeftWidth   = 1f;
-            card.style.borderRightWidth  = 1f;
-            card.style.borderTopColor    = new Color(0.25f, 0.25f, 0.3f);
-            card.style.borderBottomColor = new Color(0.25f, 0.25f, 0.3f);
-            card.style.borderLeftColor   = new Color(0.25f, 0.25f, 0.3f);
-            card.style.borderRightColor  = new Color(0.25f, 0.25f, 0.3f);
-            _card = card;
             _overlay.Add(card);
 
             BuildTitleBar(card);
@@ -2334,260 +1905,62 @@ namespace WebsiteMOTD
             var titleBar = new VisualElement();
             titleBar.style.flexDirection   = FlexDirection.Row;
             titleBar.style.alignItems      = Align.Center;
-            titleBar.style.paddingLeft     = 10f;
-            titleBar.style.paddingRight    = 10f;
-            titleBar.style.paddingTop      = 8f;
-            titleBar.style.paddingBottom   = 8f;
-            titleBar.style.backgroundColor = new Color(0.06f, 0.06f, 0.08f);
-            titleBar.style.flexShrink = 0f;
+            titleBar.style.flexShrink      = 0f;
+            titleBar.style.backgroundColor = Theme.Shade;
+            Theme.SetPadding(titleBar, Theme.PAD, 12f);
             card.Add(titleBar);
 
-            // Back button
-            _backBtn = CreateStyledButton("Back", new Color(0.25f, 0.25f, 0.3f), GoBack);
-            _backBtn.style.paddingLeft  = 10f;
-            _backBtn.style.paddingRight = 10f;
-            _backBtn.style.paddingTop = 2f;
-            _backBtn.style.paddingBottom = 2f;
-            _backBtn.style.height = 28f;
-            _backBtn.style.flexShrink = 0f;
-            _backBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _backBtn.style.marginRight = 2f;
-            _backBtn.SetEnabled(false);
-            _backBtn.style.opacity = 0.35f;
+            // All title-bar buttons are words: Puck's UI font does not include most BMP
+            // symbols (arrows, gear, house, music notes, etc.) and emoji never render.
+            _backBtn = Theme.MakeButton("Back", GoBack);
+            _backBtn.style.marginLeft = 0f;
+            Theme.SetOn(_backBtn, false);
             titleBar.Add(_backBtn);
 
-            // Forward button
-            _fwdBtn = CreateStyledButton("Fwd", new Color(0.25f, 0.25f, 0.3f), GoForward);
-            _fwdBtn.style.paddingLeft  = 10f;
-            _fwdBtn.style.paddingRight = 10f;
-            _fwdBtn.style.paddingTop = 2f;
-            _fwdBtn.style.paddingBottom = 2f;
-            _fwdBtn.style.height = 28f;
-            _fwdBtn.style.flexShrink = 0f;
-            _fwdBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _fwdBtn.style.marginRight = 6f;
-            _fwdBtn.SetEnabled(false);
-            _fwdBtn.style.opacity = 0.35f;
+            _fwdBtn = Theme.MakeButton("Forward", GoForward);
+            Theme.SetOn(_fwdBtn, false);
             titleBar.Add(_fwdBtn);
 
-            // All title-bar buttons use ASCII labels: Puck's UI font does not include
-            // most BMP symbols (arrows, gear, house, music notes, etc.) and emoji never
-            // render. Labels keep the buttons visible regardless of font coverage.
-            var refreshBtn = CreateStyledButton("Reload", new Color(0.25f, 0.25f, 0.3f), () =>
+            titleBar.Add(Theme.MakeButton("Reload", () =>
             {
                 if (_useWebView && _webView != null)
                     _webView.Reload();
                 else if (!string.IsNullOrEmpty(_url))
                     NavigateTo(_url, addToHistory: false);
-            });
-            refreshBtn.style.paddingLeft  = 10f;
-            refreshBtn.style.paddingRight = 10f;
-            refreshBtn.style.height = 28f;
-            refreshBtn.style.flexShrink = 0f;
-            refreshBtn.style.marginRight = 2f;
-            titleBar.Add(refreshBtn);
+            }));
 
-            var homeBtn = CreateStyledButton("Home", new Color(0.25f, 0.25f, 0.3f), () =>
+            titleBar.Add(Theme.MakeButton("Home", () =>
             {
                 if (!string.IsNullOrEmpty(_homeUrl))
                     NavigateTo(_homeUrl);
-            });
-            homeBtn.style.paddingLeft  = 10f;
-            homeBtn.style.paddingRight = 10f;
-            homeBtn.style.height = 28f;
-            homeBtn.style.flexShrink = 0f;
-            homeBtn.style.marginRight = 6f;
-            titleBar.Add(homeBtn);
+            }));
 
-            // Editable URL bar — flex-grow so it fills the remaining space between
-            // the nav buttons (left) and audio/settings/window controls (right).
-            // All sibling buttons set flexShrink=0 so they keep their natural width
-            // and the URL field absorbs leftover space without ever pushing them off.
-            _urlField = new TextField();
-            _urlField.value = _url ?? "";
+            // Editable URL bar. It takes the width the nav buttons (left) and the
+            // audio/settings/window controls (right) leave, and never pushes them off:
+            // none of those shrink.
+            _urlField = Theme.MakeTextField(_url);
             _lastUrlFieldValue = _urlField.value;
-            _urlField.style.flexGrow = 1f;
-            _urlField.style.flexShrink = 1f;
-            _urlField.style.minWidth = 120f;
-            _urlField.style.height = 28f;
-            _urlField.style.marginRight = 6f;
-
-            var textInput = _urlField.Q<VisualElement>("unity-text-input");
-            if (textInput != null)
-            {
-                textInput.style.backgroundColor = new Color(0.15f, 0.15f, 0.18f);
-                textInput.style.color = new Color(0.9f, 0.9f, 0.9f);
-                textInput.style.fontSize = 14f;
-                textInput.style.unityTextAlign = TextAnchor.MiddleLeft;
-                textInput.style.borderTopLeftRadius    = 4f;
-                textInput.style.borderTopRightRadius   = 4f;
-                textInput.style.borderBottomLeftRadius  = 4f;
-                textInput.style.borderBottomRightRadius = 4f;
-                textInput.style.borderTopWidth    = 1f;
-                textInput.style.borderBottomWidth = 1f;
-                textInput.style.borderLeftWidth   = 1f;
-                textInput.style.borderRightWidth  = 1f;
-                textInput.style.borderTopColor    = new Color(0.25f, 0.25f, 0.3f);
-                textInput.style.borderBottomColor = new Color(0.25f, 0.25f, 0.3f);
-                textInput.style.borderLeftColor   = new Color(0.25f, 0.25f, 0.3f);
-                textInput.style.borderRightColor  = new Color(0.25f, 0.25f, 0.3f);
-                textInput.style.paddingLeft   = 10f;
-                textInput.style.paddingRight  = 10f;
-                textInput.style.paddingTop = 4f;
-                textInput.style.paddingBottom = 4f;
-            }
-
-            _urlField.RegisterCallback<KeyDownEvent>(e =>
-            {
-                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
-                {
-                    NavigateTo(_urlField.value);
-                    e.StopPropagation();
-                }
-            });
+            Theme.TakeShare(_urlField, 1f);
+            _urlField.style.minWidth   = 120f;
+            _urlField.style.marginLeft = Theme.PAD;
+            OnReturn(_urlField, () => NavigateTo(_urlField.value));
             titleBar.Add(_urlField);
 
-            // Go button
-            var goBtn = CreateStyledButton("Go", new Color(0.25f, 0.55f, 0.3f), () =>
-            {
-                NavigateTo(_urlField.value);
-            });
-            goBtn.style.paddingLeft  = 12f;
-            goBtn.style.paddingRight = 12f;
-            goBtn.style.height = 28f;
-            goBtn.style.flexShrink = 0f;
-            goBtn.style.marginRight = 6f;
-            titleBar.Add(goBtn);
+            Button go = Theme.MakeButton("Go", () => NavigateTo(_urlField.value));
+            go.style.minWidth = 56f;
+            ButtonFace.Of(go).Rest = Theme.AccentDim;
+            titleBar.Add(go);
 
-            // ── Volume / Mute controls (fixed-size – does not shrink) ──
-            var audioGroup = new VisualElement();
-            audioGroup.style.flexDirection = FlexDirection.Row;
-            audioGroup.style.alignItems = Align.Center;
-            audioGroup.style.flexShrink = 0f;
-            audioGroup.style.marginLeft = 6f;
-            audioGroup.style.marginRight = 6f;
-            titleBar.Add(audioGroup);
+            Button mute = MakeMuteButton();
+            mute.style.marginLeft = Theme.PAD;
+            titleBar.Add(mute);
+            titleBar.Add(MakeVolumeSlider());
 
-            // mute toggle — text label so it renders regardless of font glyph coverage
-            _muteBtn = new Button(ToggleMute);
-            _muteBtn.text = _isMuted ? "Muted" : "Mute";
-            _muteBtn.style.fontSize = 13f;
-            _muteBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            _muteBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _muteBtn.style.backgroundColor = _isMuted ? new Color(0.4f, 0.12f, 0.12f) : new Color(0.25f, 0.25f, 0.3f);
-            _muteBtn.style.color = _isMuted ? new Color(1f, 0.7f, 0.7f) : Color.white;
-            _muteBtn.style.paddingLeft = 10f;
-            _muteBtn.style.paddingRight = 10f;
-            _muteBtn.style.paddingTop = 2f;
-            _muteBtn.style.paddingBottom = 2f;
-            _muteBtn.style.height = 28f;
-            _muteBtn.style.flexShrink = 0f;
-            _muteBtn.style.marginRight = 6f;
-            _muteBtn.style.borderTopWidth = 0f;
-            _muteBtn.style.borderBottomWidth = 0f;
-            _muteBtn.style.borderLeftWidth = 0f;
-            _muteBtn.style.borderRightWidth = 0f;
-            _muteBtn.style.borderTopLeftRadius = 4f;
-            _muteBtn.style.borderTopRightRadius = 4f;
-            _muteBtn.style.borderBottomLeftRadius = 4f;
-            _muteBtn.style.borderBottomRightRadius = 4f;
-            _muteBtn.tooltip = _isMuted ? "Unmute" : "Mute";
-            audioGroup.Add(_muteBtn);
-
-            Action<float> volSetter;
-            AddCustomSlider(audioGroup, 80f, _isMuted ? 0f : _globalVolume,
-                onChange: v =>
-                {
-                    _globalVolume = v;
-                    if (_isMuted) { _isMuted = false; UpdateMuteButton(); }
-                    ApplyAllVolumes();
-                    SaveSettings();
-                },
-                setter: out volSetter);
-            _volumeSliderSetter = volSetter;
-
-            // Settings / Minimize / Close \u2014 text labels with a subtle background so they
-            // stay visible regardless of glyph coverage (Puck's UI font doesn't render
-            // most non-ASCII symbols, so the original gear/minus/cross would be invisible).
-            _settingsBtn = new Button(ToggleSettings);
-            _settingsBtn.text = "Settings";
-            _settingsBtn.tooltip = "Settings";
-            _settingsBtn.style.fontSize = 13f;
-            _settingsBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            _settingsBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _settingsBtn.style.backgroundColor = new Color(0.25f, 0.25f, 0.3f);
-            _settingsBtn.style.color = Color.white;
-            _settingsBtn.style.paddingLeft = 10f;
-            _settingsBtn.style.paddingRight = 10f;
-            _settingsBtn.style.paddingTop = 2f;
-            _settingsBtn.style.paddingBottom = 2f;
-            _settingsBtn.style.height = 28f;
-            _settingsBtn.style.marginLeft = 4f;
-            _settingsBtn.style.flexShrink = 0f;
-            _settingsBtn.style.borderTopLeftRadius = 4f;
-            _settingsBtn.style.borderTopRightRadius = 4f;
-            _settingsBtn.style.borderBottomLeftRadius = 4f;
-            _settingsBtn.style.borderBottomRightRadius = 4f;
-            _settingsBtn.style.borderTopWidth = 0f;
-            _settingsBtn.style.borderBottomWidth = 0f;
-            _settingsBtn.style.borderLeftWidth = 0f;
-            _settingsBtn.style.borderRightWidth = 0f;
-            _settingsBtn.RegisterCallback<MouseEnterEvent>(e => _settingsBtn.style.backgroundColor = new Color(0.35f, 0.35f, 0.4f));
-            _settingsBtn.RegisterCallback<MouseLeaveEvent>(e => _settingsBtn.style.backgroundColor = _settingsOpen ? new Color(0.4f, 0.4f, 0.45f) : new Color(0.25f, 0.25f, 0.3f));
+            _settingsBtn = Theme.MakeButton("Settings", ToggleSettings);
+            _settingsBtn.style.marginLeft = Theme.PAD;
             titleBar.Add(_settingsBtn);
-
-            _minimizeBtn = new Button(ToggleMinimize);
-            _minimizeBtn.text = "Min";
-            _minimizeBtn.tooltip = "Minimize";
-            _minimizeBtn.style.fontSize = 13f;
-            _minimizeBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            _minimizeBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _minimizeBtn.style.backgroundColor = new Color(0.25f, 0.25f, 0.3f);
-            _minimizeBtn.style.color = Color.white;
-            _minimizeBtn.style.paddingLeft = 10f;
-            _minimizeBtn.style.paddingRight = 10f;
-            _minimizeBtn.style.paddingTop = 2f;
-            _minimizeBtn.style.paddingBottom = 2f;
-            _minimizeBtn.style.height = 28f;
-            _minimizeBtn.style.marginLeft = 2f;
-            _minimizeBtn.style.flexShrink = 0f;
-            _minimizeBtn.style.borderTopLeftRadius = 4f;
-            _minimizeBtn.style.borderTopRightRadius = 4f;
-            _minimizeBtn.style.borderBottomLeftRadius = 4f;
-            _minimizeBtn.style.borderBottomRightRadius = 4f;
-            _minimizeBtn.style.borderTopWidth = 0f;
-            _minimizeBtn.style.borderBottomWidth = 0f;
-            _minimizeBtn.style.borderLeftWidth = 0f;
-            _minimizeBtn.style.borderRightWidth = 0f;
-            _minimizeBtn.RegisterCallback<MouseEnterEvent>(e => _minimizeBtn.style.backgroundColor = new Color(0.35f, 0.35f, 0.4f));
-            _minimizeBtn.RegisterCallback<MouseLeaveEvent>(e => _minimizeBtn.style.backgroundColor = new Color(0.25f, 0.25f, 0.3f));
-            titleBar.Add(_minimizeBtn);
-
-            var closeBtn = new Button(Hide);
-            closeBtn.text = "Close";
-            closeBtn.style.fontSize = 13f;
-            closeBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            closeBtn.style.unityTextAlign = TextAnchor.MiddleCenter;
-            closeBtn.style.color = Color.white;
-            closeBtn.style.backgroundColor = new Color(0.5f, 0.2f, 0.2f);
-            closeBtn.style.borderTopLeftRadius = 4f;
-            closeBtn.style.borderTopRightRadius = 4f;
-            closeBtn.style.borderBottomLeftRadius = 4f;
-            closeBtn.style.borderBottomRightRadius = 4f;
-            closeBtn.style.borderTopWidth    = 0f;
-            closeBtn.style.borderBottomWidth = 0f;
-            closeBtn.style.borderLeftWidth   = 0f;
-            closeBtn.style.borderRightWidth  = 0f;
-            closeBtn.style.paddingLeft   = 12f;
-            closeBtn.style.paddingRight  = 12f;
-            closeBtn.style.paddingTop    = 2f;
-            closeBtn.style.paddingBottom = 2f;
-            closeBtn.style.height = 28f;
-            closeBtn.style.marginLeft = 2f;
-            closeBtn.style.flexShrink = 0f;
-            closeBtn.RegisterCallback<MouseEnterEvent>(e => closeBtn.style.backgroundColor = new Color(0.7f, 0.3f, 0.3f));
-            closeBtn.RegisterCallback<MouseLeaveEvent>(e => closeBtn.style.backgroundColor = new Color(0.5f, 0.2f, 0.2f));
-            titleBar.Add(closeBtn);
+            titleBar.Add(Theme.MakeButton("Min", ToggleMinimize));
+            titleBar.Add(Theme.MakeButton("Close", Hide));
         }
 
         private static void BuildContentArea(VisualElement card)
@@ -2595,9 +1968,8 @@ namespace WebsiteMOTD
             // Horizontal container: queue panel on left, browser on right
             var body = new VisualElement();
             body.style.flexDirection = FlexDirection.Row;
-            body.style.flexGrow = 1f;
-            body.style.backgroundColor = new Color(0.12f, 0.12f, 0.14f);
-            _cardBody = body;
+            Theme.TakeShare(body, 1f);
+            body.style.minHeight = 0f;
             card.Add(body);
 
             // Queue panel on the left
@@ -2606,11 +1978,11 @@ namespace WebsiteMOTD
             // Browser host on the right — the WebView element is mounted here by
             // InitWebViewIfNeeded (or the "WebView unavailable" notice).
             _browserHost = new VisualElement();
-            _browserHost.style.flexGrow = 1f;
-            _browserHost.style.backgroundColor = new Color(0.12f, 0.12f, 0.14f);
+            Theme.TakeShare(_browserHost, 1f);
+            _browserHost.style.backgroundColor = Theme.Shade;
             body.Add(_browserHost);
 
-            // Settings panel (replaces the browser host when ⚙ is active)
+            // Settings panel (replaces the browser host while Settings is on)
             BuildSettingsPanel(body);
 
             // Initial queue render
@@ -2634,246 +2006,132 @@ namespace WebsiteMOTD
             // queue-disabled feedback for AddToQueue still surfaces via LocalChat.
             if (!Plugin.IsQueueEnabled) return;
 
-            // Outer wrapper: horizontal row containing a thin tab + (optional) expanded content.
-            _queuePanel = new VisualElement();
-            _queuePanel.style.flexDirection = FlexDirection.Row;
-            _queuePanel.style.flexShrink = 0f;
-            parent.Add(_queuePanel);
-
             // ── Thin clickable tab (always visible) ──
-            _queueTab = new VisualElement();
-            _queueTab.style.width = 28f;
+            _queueTab = new Button(ToggleQueuePanel) { focusable = false };
+            Theme.Flatten(_queueTab);
+            _queueTab.style.width = _queueTab.style.minWidth = 32f;
+            _queueTab.style.height = StyleKeyword.Auto;
+            _queueTab.style.alignSelf = Align.Stretch;
             _queueTab.style.flexShrink = 0f;
-            _queueTab.style.backgroundColor = new Color(0.05f, 0.05f, 0.07f);
-            _queueTab.style.borderRightWidth = 1f;
-            _queueTab.style.borderRightColor = new Color(0.25f, 0.25f, 0.3f);
             _queueTab.style.alignItems = Align.Center;
             _queueTab.style.justifyContent = Justify.Center;
-            _queueTab.style.paddingTop = 8f;
-            _queueTab.style.paddingBottom = 8f;
-            _queuePanel.Add(_queueTab);
+            ButtonFace.Of(_queueTab).Rest = Theme.Shade;
+            parent.Add(_queueTab);
 
-            _queueTabLabel = new Label(_queueExpanded ? "◀\nQ\nU\nE\nU\nE" : "▶\nQ\nU\nE\nU\nE");
-            _queueTabLabel.style.fontSize = 12f;
-            _queueTabLabel.style.color = new Color(0.85f, 0.85f, 0.9f);
-            _queueTabLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _queueTabLabel = Theme.MakeText("Q\nU\nE\nU\nE", Theme.TextPrimary);
             _queueTabLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _queueTabLabel.style.whiteSpace = WhiteSpace.Normal;
             _queueTab.Add(_queueTabLabel);
-
-            _queueTab.RegisterCallback<MouseEnterEvent>(e =>
-                _queueTab.style.backgroundColor = new Color(0.12f, 0.12f, 0.16f));
-            _queueTab.RegisterCallback<MouseLeaveEvent>(e =>
-                _queueTab.style.backgroundColor = new Color(0.05f, 0.05f, 0.07f));
-            _queueTab.RegisterCallback<ClickEvent>(e => ToggleQueuePanel());
 
             // ── Expanded content (hidden when collapsed) ──
             _queueContent = new VisualElement();
-            _queueContent.style.width = 300f;
+            _queueContent.style.width = 360f;
             _queueContent.style.flexShrink = 0f;
-            _queueContent.style.backgroundColor = new Color(0.08f, 0.08f, 0.10f);
-            _queueContent.style.borderRightWidth = 1f;
-            _queueContent.style.borderRightColor = new Color(0.25f, 0.25f, 0.3f);
-            _queueContent.style.paddingLeft = 12f;
-            _queueContent.style.paddingRight = 12f;
-            _queueContent.style.paddingTop = 12f;
-            _queueContent.style.paddingBottom = 12f;
-            _queueContent.style.display = _queueExpanded ? DisplayStyle.Flex : DisplayStyle.None;
-            _queuePanel.Add(_queueContent);
+            _queueContent.style.backgroundColor = Theme.Shade;
+            Theme.SetPadding(_queueContent, Theme.PAD, Theme.PAD);
+            parent.Add(_queueContent);
+            ShowQueueExpanded();
 
-            var header = new Label("Screen Queue");
-            header.style.fontSize = 16f;
-            header.style.unityFontStyleAndWeight = FontStyle.Bold;
-            header.style.color = Color.white;
-            header.style.marginBottom = 10f;
+            Label header = Theme.MakeLabel("SCREEN QUEUE", Theme.TEXT_BODY, Theme.TextPrimary);
+            header.style.flexShrink = 0f;
+            header.style.marginBottom = Theme.PAD;
             _queueContent.Add(header);
 
-            // Now playing box
+            AddQueueHeading("Now playing");
             _queueNowPlayingBox = new VisualElement();
-            // Explicit column direction defends against the (rare but real)
-            // case where an ancestor's flex-direction inheritance bleeds in
-            // and stacks our children horizontally, causing the green
-            // "Now Playing" header to render at the same Y as the username.
-            _queueNowPlayingBox.style.flexDirection = FlexDirection.Column;
-            _queueNowPlayingBox.style.backgroundColor = new Color(0.14f, 0.14f, 0.18f);
-            _queueNowPlayingBox.style.borderTopLeftRadius = 6f;
-            _queueNowPlayingBox.style.borderTopRightRadius = 6f;
-            _queueNowPlayingBox.style.borderBottomLeftRadius = 6f;
-            _queueNowPlayingBox.style.borderBottomRightRadius = 6f;
-            _queueNowPlayingBox.style.paddingLeft = 10f;
-            _queueNowPlayingBox.style.paddingRight = 10f;
-            _queueNowPlayingBox.style.paddingTop = 10f;
-            _queueNowPlayingBox.style.paddingBottom = 10f;
-            _queueNowPlayingBox.style.marginBottom = 10f;
+            _queueNowPlayingBox.style.backgroundColor = Theme.Film;
+            _queueNowPlayingBox.style.marginBottom = Theme.PAD;
+            Theme.SetPadding(_queueNowPlayingBox, 12f, 12f);
             // flexShrink=0 so the column-flex parent (_queueContent, which has
             // a flexGrow=1 ScrollView for the queue list) can't compress this
             // card. Without it the box shrinks below its content height and the
             // child buttons — which themselves have flexShrink=0 — render
-            // outside the visible dark background, colliding with the "Up Next"
-            // header below.
+            // outside the visible background, colliding with the "Up next"
+            // heading below.
             _queueNowPlayingBox.style.flexShrink = 0f;
             _queueContent.Add(_queueNowPlayingBox);
 
-            // Queue list
-            var queueHeader = new Label("Up Next");
-            queueHeader.style.fontSize = 13f;
-            queueHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
-            queueHeader.style.color = new Color(0.75f, 0.75f, 0.8f);
-            queueHeader.style.marginBottom = 6f;
-            _queueContent.Add(queueHeader);
+            AddQueueHeading("Up next");
+            ScrollView list = Theme.MakeScrollView();
+            list.style.marginBottom = Theme.PAD;
+            _queueContent.Add(list);
+            _queueListBox = list.contentContainer;
 
-            var listScroll = new ScrollView(ScrollViewMode.Vertical);
-            listScroll.style.flexGrow = 1f;
-            listScroll.style.marginBottom = 10f;
-            _queueContent.Add(listScroll);
-            _queueListBox = listScroll.contentContainer;
+            AddQueueHeading("Add a page");
 
-            // Add-to-queue input
-            var addHeader = new Label("Add URL");
-            addHeader.style.fontSize = 13f;
-            addHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
-            addHeader.style.color = new Color(0.75f, 0.75f, 0.8f);
-            addHeader.style.marginBottom = 4f;
-            _queueContent.Add(addHeader);
-
-            // Inline error banner, shown when the server rejects a queue add.
-            _queueErrorLabel = new Label();
+            // Inline error banner, shown when the server rejects a queue add. The words
+            // can be the server's, so markup in them is shown and not drawn.
+            _queueErrorLabel = Theme.MakeText("", Theme.DangerFaded);
+            _queueErrorLabel.enableRichText = false;
             _queueErrorLabel.style.display = DisplayStyle.None;
-            _queueErrorLabel.style.backgroundColor = new Color(0.4f, 0.12f, 0.12f, 0.9f);
-            _queueErrorLabel.style.color = new Color(1f, 0.85f, 0.85f);
-            _queueErrorLabel.style.fontSize = 12f;
-            _queueErrorLabel.style.paddingLeft = 8f;
-            _queueErrorLabel.style.paddingRight = 8f;
-            _queueErrorLabel.style.paddingTop = 6f;
-            _queueErrorLabel.style.paddingBottom = 6f;
-            _queueErrorLabel.style.borderTopLeftRadius = 4f;
-            _queueErrorLabel.style.borderTopRightRadius = 4f;
-            _queueErrorLabel.style.borderBottomLeftRadius = 4f;
-            _queueErrorLabel.style.borderBottomRightRadius = 4f;
-            _queueErrorLabel.style.marginBottom = 6f;
-            _queueErrorLabel.style.whiteSpace = WhiteSpace.Normal;
+            _queueErrorLabel.style.flexShrink = 0f;
+            _queueErrorLabel.style.backgroundColor = Theme.Well;
+            _queueErrorLabel.style.marginBottom = Theme.GAP;
+            Theme.SetPadding(_queueErrorLabel, 12f, Theme.GAP);
             _queueContent.Add(_queueErrorLabel);
 
-            _queueUrlField = new TextField();
-            _queueUrlField.value = "";
-            _queueUrlField.style.height = 28f;
-            _queueUrlField.style.marginBottom = 10f;
-            var qInput = _queueUrlField.Q<VisualElement>("unity-text-input");
-            if (qInput != null)
-            {
-                qInput.style.backgroundColor = new Color(0.15f, 0.15f, 0.18f);
-                qInput.style.color = new Color(0.9f, 0.9f, 0.9f);
-                qInput.style.fontSize = 12f;
-                qInput.style.paddingLeft = 8f;
-                qInput.style.paddingRight = 8f;
-            }
-            _queueUrlField.RegisterCallback<KeyDownEvent>(e =>
-            {
-                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
-                {
-                    SubmitQueueUrl();
-                    e.StopPropagation();
-                }
-            });
+            _queueUrlField = Theme.MakeTextField("");
+            _queueUrlField.style.flexShrink = 0f;
+            _queueUrlField.style.marginBottom = Theme.GAP;
+            OnReturn(_queueUrlField, SubmitQueueUrl);
             _queueContent.Add(_queueUrlField);
 
             var addRow = new VisualElement();
             addRow.style.flexDirection = FlexDirection.Row;
+            addRow.style.flexShrink = 0f;
+            addRow.style.marginBottom = Theme.PAD;
             _queueContent.Add(addRow);
 
-            var addBtn = CreateStyledButton("Add to Queue", new Color(0.25f, 0.55f, 0.3f), SubmitQueueUrl);
-            addBtn.style.flexGrow = 1f;
-            addBtn.style.height = 30f;
-            addBtn.style.marginRight = 8f;
-            addRow.Add(addBtn);
+            Button add = Theme.MakeButton("Add to queue", SubmitQueueUrl);
+            add.style.flexGrow = 1f;
+            add.style.marginLeft = 0f;
+            ButtonFace.Of(add).Rest = Theme.AccentDim;
+            addRow.Add(add);
 
-            var useCurrentBtn = CreateStyledButton("Use Current", new Color(0.3f, 0.4f, 0.6f), () =>
+            addRow.Add(Theme.MakeButton("Use current", () =>
             {
                 if (!string.IsNullOrEmpty(_url))
                 {
                     _queueUrlField.value = _url;
                     SubmitQueueUrl();
                 }
-            });
-            useCurrentBtn.style.height = 30f;
-            useCurrentBtn.style.paddingLeft = 8f;
-            useCurrentBtn.style.paddingRight = 8f;
-            addRow.Add(useCurrentBtn);
+            }));
 
             // Quick browse shortcuts — navigate the in-overlay WebView to the
             // major queue-friendly platforms so players can find a video and
             // copy its URL without alt-tabbing. NavigateTo handles the trusted-
             // domain bypass and goes through the same WebView the rest of the
-            // overlay uses.
-            // Visual separator + extra vertical gap before the Browse row.
-            // marginTop alone (even at 14-20px) read as the same "section" as
-            // the Add-to-Queue / Use-Current row above; a hairline divider
-            // lets the eye anchor on the section change without taking much
-            // vertical space.
-            var browseSeparator = new VisualElement();
-            browseSeparator.style.height = 1f;
-            browseSeparator.style.backgroundColor = new Color(0.22f, 0.22f, 0.28f);
-            browseSeparator.style.marginTop = 16f;
-            browseSeparator.style.marginBottom = 12f;
-            _queueContent.Add(browseSeparator);
-
-            var browseRow = new VisualElement();
-            browseRow.style.flexDirection = FlexDirection.Row;
-            browseRow.style.alignItems = Align.Center;
-            _queueContent.Add(browseRow);
-
-            var browseLabel = new Label("Browse:");
-            browseLabel.style.fontSize = 11f;
-            browseLabel.style.color = new Color(0.6f, 0.6f, 0.65f);
-            browseLabel.style.unityTextAlign = TextAnchor.MiddleLeft;
-            browseLabel.style.marginRight = 8f;
-            browseLabel.style.minWidth = 52f;
-            browseRow.Add(browseLabel);
-
-            // One button per server-defined browse link (synced via the queue-state
-            // header; falls back to YouTube + Twitch defaults). Edit browse_links in
-            // ServerMOTD.json to change these.
-            var links = Plugin.BrowseLinks;
-            for (int i = 0; i < links.Count; i++)
-            {
-                var link = BrowseLink.Parse(links[i]);   // "Name|URL"
-                if (string.IsNullOrWhiteSpace(link.Url)) continue;
-                string capturedUrl = link.Url;
-                string label = string.IsNullOrWhiteSpace(link.Name) ? capturedUrl : link.Name;
-
-                var btn = CreateStyledButton(label, BrowseButtonColor(label, capturedUrl),
-                    () => NavigateTo(capturedUrl));
-                btn.style.height = 26f;
-                btn.style.flexGrow = 1f;
-                btn.style.fontSize = 12f;
-                btn.style.paddingLeft = 6f;
-                btn.style.paddingRight = 6f;
-                if (i < links.Count - 1) btn.style.marginRight = 8f;
-                browseRow.Add(btn);
-            }
+            // overlay uses. Filled by RefreshQueuePanel.
+            AddQueueHeading("Browse");
+            _queueBrowseRow = new VisualElement();
+            _queueBrowseRow.style.flexDirection = FlexDirection.Row;
+            _queueBrowseRow.style.flexWrap = Wrap.Wrap;
+            _queueBrowseRow.style.flexShrink = 0f;
+            // Each button has a gap after and below it; these take the outer ones back.
+            _queueBrowseRow.style.marginRight = _queueBrowseRow.style.marginBottom = -Theme.GAP;
+            _queueContent.Add(_queueBrowseRow);
         }
 
-        /// <summary>
-        /// Pick a button accent for a browse link. Keeps YouTube/Twitch/Kick on
-        /// their brand-ish colours; anything else gets a neutral blue so custom
-        /// server links still look intentional.
-        /// </summary>
-        private static Color BrowseButtonColor(string name, string url)
+        private static void AddQueueHeading(string text)
         {
-            string s = ((name ?? "") + " " + (url ?? "")).ToLowerInvariant();
-            if (s.Contains("youtube") || s.Contains("youtu.be")) return new Color(0.7f, 0.15f, 0.15f);
-            if (s.Contains("twitch"))                              return new Color(0.4f, 0.25f, 0.65f);
-            if (s.Contains("kick.com"))                            return new Color(0.18f, 0.5f, 0.2f);
-            return new Color(0.25f, 0.4f, 0.55f);
+            Label heading = Theme.MakeLabel(text.ToUpperInvariant(), Theme.TEXT_SMALL, Theme.TextMuted);
+            heading.style.flexShrink = 0f;
+            heading.style.marginBottom = Theme.GAP;
+            _queueContent.Add(heading);
         }
 
         private static void ToggleQueuePanel()
         {
             _queueExpanded = !_queueExpanded;
-            if (_queueContent != null)
-                _queueContent.style.display = _queueExpanded ? DisplayStyle.Flex : DisplayStyle.None;
-            if (_queueTabLabel != null)
-                _queueTabLabel.text = _queueExpanded ? "◀\nQ\nU\nE\nU\nE" : "▶\nQ\nU\nE\nU\nE";
+            ShowQueueExpanded();
+        }
+
+        /// <summary>Open or close the panel beside the tab. The tab's letters are blue while it is open.</summary>
+        private static void ShowQueueExpanded()
+        {
+            if (_queueContent == null) return;
+            _queueContent.style.display = _queueExpanded ? DisplayStyle.Flex : DisplayStyle.None;
+            ButtonFace.Of(_queueTab).SetInk(_queueTabLabel,
+                _queueExpanded ? Theme.Accent : Theme.TextPrimary, Theme.InkOnLit);
         }
 
         private static void SubmitQueueUrl()
@@ -2913,99 +2171,30 @@ namespace WebsiteMOTD
             var current = Plugin.Current;
             if (current == null)
             {
-                var empty = new Label("Nothing playing");
-                empty.style.fontSize = 13f;
-                empty.style.color = new Color(0.6f, 0.6f, 0.6f);
-                empty.style.unityFontStyleAndWeight = FontStyle.Italic;
-                _queueNowPlayingBox.Add(empty);
+                _queueNowPlayingBox.Add(Theme.MakeLabel("Nothing playing", Theme.TEXT_SMALL, Theme.TextMuted));
             }
             else
             {
-                // Username + "Now Playing" chip inline. Saves the vertical
-                // row the column layout used. alignItems=FlexEnd lines up the
-                // bottoms of the two label boxes so the small chip reads as
-                // a tag trailing the larger username instead of floating.
-                // Explicit height + flexShrink=0 — relying only on Yoga's
-                // auto-size with FlexEnd alignment under-measured the row in
-                // our build, letting the next sibling (urlLabel) overlap the
-                // baseline. Pinning the row size makes the marginBottom gap
-                // deterministic.
-                var headerRow = new VisualElement();
-                headerRow.style.flexDirection = FlexDirection.Row;
-                headerRow.style.alignItems = Align.FlexEnd;
-                headerRow.style.height = 20f;
-                headerRow.style.flexShrink = 0f;
-                headerRow.style.marginBottom = 2f;
-                _queueNowPlayingBox.Add(headerRow);
-
-                // Plain label — no flexShrink / overflow / ellipsis tricks
-                // here. The flexShrink+overflow:Hidden+NoWrap+Ellipsis combo
-                // on a child label without an explicit min-width collapses
-                // it to invisible (UI Toolkit's min-width:auto default keeps
-                // it from clipping cleanly, the renderer just drops it).
-                // Server enforces a 32-char username cap so this never needs
-                // a long-name truncation path anyway.
-                var playerLabel = new Label(current.Username);
-                playerLabel.style.fontSize = 14f;
-                playerLabel.style.color = Color.white;
-                playerLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
-                playerLabel.style.marginRight = 8f;
-                headerRow.Add(playerLabel);
-
-                var nowHeader = new Label("Now Playing");
-                nowHeader.style.fontSize = 11f;
-                nowHeader.style.color = new Color(0.5f, 0.8f, 0.5f);
-                nowHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
-                nowHeader.style.flexShrink = 0f;
-                headerRow.Add(nowHeader);
-
-                // Character-level truncation with a trailing "…" — see
-                // Truncate() below, it appends the ellipsis when it cuts.
-                // Tried the CSS recipe (NoWrap + overflow:Hidden +
-                // textOverflow:Ellipsis + width:100%) and the label
-                // collapsed to invisible in our Unity build; UI Toolkit's
-                // min-width:auto interacts badly with that combo. The 42
-                // cap is the sweet spot for the 300px-wide queue panel at
-                // fontSize 11 — fits without wrap, leaves room for ".../".
-                // NoWrap is belt-and-braces against a future layout pass
-                // making the panel narrow enough to want to wrap anyway.
-                var urlLabel = new Label(Truncate(current.Url, 42));
-                urlLabel.style.fontSize = 11f;
-                urlLabel.style.color = new Color(0.65f, 0.8f, 1f);
-                urlLabel.style.whiteSpace = WhiteSpace.NoWrap;
-                urlLabel.style.flexShrink = 0f;
-                urlLabel.style.marginBottom = 8f;
-                _queueNowPlayingBox.Add(urlLabel);
+                AddQueueItemText(_queueNowPlayingBox, current.Username, current.Url, 34);
 
                 // Skip control. Owners can drop their own video without needing votes
-                // (single-click button). Everyone else gets a progress-bar vote-skip:
-                // a clickable track whose fill = current votes / threshold, so you can
-                // see the tally fill up as players vote without needing to read text.
+                // (single-click button). Everyone else gets a vote-skip with a progress
+                // bar in it, so you can see the tally fill up as players vote without
+                // needing to read text.
                 //
-                // Sizing rule: explicit pixel height + flexShrink=0. The previous
-                // implementation used flexGrow=1, which Yoga can resolve to zero
-                // when the column parent has already laid itself out around earlier
-                // content (the bug that ate the vote-skip bar). flexShrink=0 keeps
-                // the child at its requested size regardless of what the parent's
-                // remaining-space algorithm decides.
-                if (Plugin.IsLocalOwnerOfCurrent())
-                {
-                    _voteSkipBtn = CreateStyledButton(
-                        "Skip (your video)",
-                        new Color(0.6f, 0.35f, 0.2f),
-                        Plugin.OwnerVetoCurrent);
-                    _voteSkipBtn.style.height = 30f;
-                    _voteSkipBtn.style.flexShrink = 0f;
-                }
-                else
-                {
-                    _voteSkipBtn = BuildVoteSkipProgressBar(
+                // Sizing rule: explicit pixel height + flexShrink=0, which row buttons
+                // have. flexGrow=1 is one Yoga can resolve to zero when the column
+                // parent has already laid itself out around earlier content (the bug
+                // that ate the vote-skip bar).
+                Button skip = Plugin.IsLocalOwnerOfCurrent()
+                    ? Theme.MakeRowButton("Skip (your video)", Plugin.OwnerVetoCurrent)
+                    : MakeVoteSkipButton(
                         current.VoteSkippers.Count,
                         Plugin.GetVoteSkipThreshold(),
                         Plugin.HasLocalVotedSkip());
-                    _voteSkipBtn.style.flexShrink = 0f;
-                }
-                _queueNowPlayingBox.Add(_voteSkipBtn);
+                skip.style.marginLeft = 0f;
+                skip.style.marginTop = Theme.GAP;
+                _queueNowPlayingBox.Add(skip);
 
                 // Admin force-skip — always visible to admins regardless of
                 // ownership, so the same admin can drop someone else's video
@@ -3013,19 +2202,10 @@ namespace WebsiteMOTD
                 // up votes. Server validates the admin status independently.
                 if (Plugin.IsLocalClientAdmin())
                 {
-                    var fSkip = CreateStyledButton(
-                        "Force Skip (admin)",
-                        new Color(0.55f, 0.18f, 0.18f),
-                        Plugin.AdminForceSkip);
-                    fSkip.style.height = 26f;
-                    fSkip.style.marginTop = 6f;
-                    fSkip.style.fontSize = 12f;
-                    fSkip.style.flexShrink = 0f;
-                    // Tighter vertical padding than CreateStyledButton's 7px default
-                    // so the 12pt label sits centered inside the 26px button.
-                    fSkip.style.paddingTop = 3f;
-                    fSkip.style.paddingBottom = 3f;
-                    _queueNowPlayingBox.Add(fSkip);
+                    Button force = Theme.MakeRowButton("Force skip (admin)", Plugin.AdminForceSkip);
+                    force.style.marginLeft = 0f;
+                    force.style.marginTop = Theme.GAP;
+                    _queueNowPlayingBox.Add(force);
                 }
             }
 
@@ -3035,214 +2215,152 @@ namespace WebsiteMOTD
             var queue = Plugin.Queue;
             if (queue.Count == 0)
             {
-                var empty = new Label("(empty)");
-                empty.style.fontSize = 12f;
-                empty.style.color = new Color(0.5f, 0.5f, 0.5f);
-                empty.style.unityFontStyleAndWeight = FontStyle.Italic;
-                _queueListBox.Add(empty);
+                _queueListBox.Add(Theme.MakeLabel("Empty", Theme.TEXT_SMALL, Theme.TextMuted));
             }
             else
             {
                 var nm = Unity.Netcode.NetworkManager.Singleton;
                 ulong localClientId = nm != null ? nm.LocalClientId : ulong.MaxValue;
+                bool canModerate = Plugin.IsLocalClientAdmin();
 
                 for (int i = 0; i < queue.Count; i++)
                 {
                     var item = queue[i];
                     long itemId = item.Id; // capture for lambda — id is stable across shifts
 
-                    var row = new VisualElement();
-                    row.style.flexDirection = FlexDirection.Row;
-                    row.style.alignItems = Align.Center;
-                    row.style.backgroundColor = new Color(0.14f, 0.14f, 0.18f);
-                    row.style.marginBottom = 4f;
-                    row.style.paddingLeft = 8f;
-                    row.style.paddingRight = 6f;
-                    row.style.paddingTop = 6f;
-                    row.style.paddingBottom = 6f;
-                    row.style.borderTopLeftRadius = 4f;
-                    row.style.borderTopRightRadius = 4f;
-                    row.style.borderBottomLeftRadius = 4f;
-                    row.style.borderBottomRightRadius = 4f;
-
+                    VisualElement row = Theme.MakeRow();
                     var info = new VisualElement();
-                    info.style.flexGrow = 1f;
-                    info.style.flexShrink = 1f;
+                    Theme.TakeShare(info, 1f);
+                    info.style.overflow = Overflow.Hidden;
+                    AddQueueItemText(info, (i + 1) + ". " + item.Username, item.Url, 28);
                     row.Add(info);
 
-                    var posLabel = new Label((i + 1) + ". " + item.Username);
-                    posLabel.style.fontSize = 12f;
-                    posLabel.style.color = Color.white;
-                    posLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
-                    info.Add(posLabel);
-
-                    var urlLabel = new Label(Truncate(item.Url, 36));
-                    urlLabel.style.fontSize = 10f;
-                    urlLabel.style.color = new Color(0.6f, 0.75f, 0.95f);
-                    urlLabel.style.whiteSpace = WhiteSpace.Normal;
-                    info.Add(urlLabel);
-
                     // Remove button: visible for your own items always, and for
-                    // any item if you're an admin (moderation). The label uses
-                    // the ASCII letter "X" rather than the U+2715 multiplication-
-                    // sign glyph the old code had — Puck's UI font ships without
-                    // most non-BMP symbols, so the prior version rendered as a
-                    // blank red square. The server enforces the permission
+                    // any item if you're an admin (moderation). The label is the
+                    // ASCII letter "X" — Puck's UI font ships without most
+                    // non-BMP symbols. The server enforces the permission
                     // independently in ServerRemoveItem.
-                    bool isOwn = item.ClientId == localClientId;
-                    bool canModerate = Plugin.IsLocalClientAdmin();
-                    if (isOwn || canModerate)
+                    if (item.ClientId == localClientId || canModerate)
                     {
-                        var rmBtn = CreateStyledButton("X", new Color(0.55f, 0.2f, 0.2f), () =>
-                        {
-                            Plugin.RemoveFromQueue(itemId);
-                        });
-                        rmBtn.style.width = 24f;
-                        rmBtn.style.height = 24f;
-                        rmBtn.style.paddingLeft = 0f;
-                        rmBtn.style.paddingRight = 0f;
-                        rmBtn.style.paddingTop = 0f;
-                        rmBtn.style.paddingBottom = 0f;
-                        rmBtn.style.fontSize = 12f;
-                        rmBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-                        rmBtn.style.marginLeft = 4f;
-                        // Admin-removing someone else's video: tint slightly darker
-                        // to hint that this is a moderation action, not a regular
-                        // "drop my own queue entry" click.
-                        if (!isOwn)
-                        {
-                            rmBtn.style.backgroundColor = new Color(0.45f, 0.14f, 0.14f);
-                            rmBtn.tooltip = "Force-remove (admin)";
-                        }
-                        row.Add(rmBtn);
+                        Button remove = Theme.MakeRowButton("X", () => Plugin.RemoveFromQueue(itemId));
+                        remove.style.minWidth = Theme.ROW_BTN_H;
+                        row.Add(remove);
                     }
 
                     _queueListBox.Add(row);
                 }
             }
+
+            // ── Browse ──
+            // One button per server-defined browse link (synced via the queue-state
+            // header; falls back to YouTube + Twitch defaults). Edit browse_links in
+            // ServerMOTD.json to change these. Done on every refresh because on join
+            // the overlay is up before that header has arrived.
+            _queueBrowseRow.Clear();
+            foreach (string entry in Plugin.BrowseLinks)
+            {
+                BrowseLink link = BrowseLink.Parse(entry);   // "Name|URL"
+                if (string.IsNullOrWhiteSpace(link.Url)) continue;
+
+                string name = string.IsNullOrWhiteSpace(link.Name) ? link.Url : link.Name;
+                Button b = Theme.MakeButton(ShortUrl(name, 24), () => NavigateTo(link.Url));
+                b.enableRichText = false;
+                b.style.flexGrow = 1f;
+                b.style.marginLeft = 0f;
+                b.style.marginRight = b.style.marginBottom = Theme.GAP;
+                _queueBrowseRow.Add(b);
+            }
         }
 
         /// <summary>
-        /// Build the vote-skip control as a clickable progress track. Fill width
-        /// represents votes/threshold so the tally is visible at a glance. Clicking
-        /// anywhere on the track toggles the local player's vote.
+        /// Who queued something, and where it goes. Both come from another player, so markup
+        /// in them is shown and not drawn.
+        ///
+        /// The address is cut by the character, to about one line. The CSS recipe for that
+        /// (NoWrap + overflow:Hidden + textOverflow:Ellipsis) makes the label collapse to
+        /// invisible in our Unity build; UI Toolkit's min-width:auto interacts badly with it.
         /// </summary>
-        private static VisualElement BuildVoteSkipProgressBar(int votes, int needed, bool voted)
+        private static void AddQueueItemText(VisualElement parent, string who, string url, int maxChars)
         {
-            // Clamp progress to [0, 1] — if for some reason votes exceeds needed (e.g.
-            // server already advanced), avoid a fill wider than the track.
-            float progress = needed > 0 ? Mathf.Clamp01((float)votes / needed) : 0f;
-
-            // Colors: bright red when not voted (urgent action), warmer amber when voted
-            // (acknowledged). Track is a dim version, fill is the saturated version.
-            Color trackColor = voted ? new Color(0.22f, 0.16f, 0.10f) : new Color(0.30f, 0.10f, 0.10f);
-            Color trackHover = voted ? new Color(0.30f, 0.22f, 0.14f) : new Color(0.42f, 0.16f, 0.16f);
-            Color fillColor  = voted ? new Color(0.85f, 0.62f, 0.30f) : new Color(0.85f, 0.30f, 0.30f);
-
-            var track = new VisualElement();
-            // Explicit height + no flexGrow. Caller sets flexShrink=0 on the
-            // returned element so Yoga can't collapse it in the column parent —
-            // the v1.0.1 bug where the bar disappeared was flexGrow=1 letting
-            // the remaining-space algorithm resolve to zero.
-            track.style.height = 30f;
-            track.style.position = Position.Relative;
-            track.style.overflow = Overflow.Hidden;
-            track.style.backgroundColor = trackColor;
-            track.style.borderTopLeftRadius     = 4f;
-            track.style.borderTopRightRadius    = 4f;
-            track.style.borderBottomLeftRadius  = 4f;
-            track.style.borderBottomRightRadius = 4f;
-
-            var fill = new VisualElement();
-            fill.style.position = Position.Absolute;
-            fill.style.left   = 0f;
-            fill.style.top    = 0f;
-            fill.style.bottom = 0f;
-            fill.style.width  = new Length(progress * 100f, LengthUnit.Percent);
-            fill.style.backgroundColor = fillColor;
-            fill.pickingMode = PickingMode.Ignore; // clicks go through to the track
-            track.Add(fill);
-
-            var label = new Label((voted ? "Voted Skip " : "Vote Skip ") + "(" + votes + "/" + needed + ")");
-            label.style.position = Position.Absolute;
-            label.style.left   = 0f;
-            label.style.right  = 0f;
-            label.style.top    = 0f;
-            label.style.bottom = 0f;
-            label.style.unityTextAlign = TextAnchor.MiddleCenter;
-            label.style.color = Color.white;
-            label.style.fontSize = 13f;
-            label.style.unityFontStyleAndWeight = FontStyle.Bold;
-            // Soft shadow keeps the text readable against either the dim track
-            // background (low fill) or the saturated fill colour (high fill).
-            label.style.textShadow = new TextShadow { offset = new Vector2(0f, 1f), blurRadius = 2f, color = new Color(0f, 0f, 0f, 0.85f) };
-            label.pickingMode = PickingMode.Ignore;
-            track.Add(label);
-
-            track.RegisterCallback<ClickEvent>(_ => Plugin.ToggleVoteSkip());
-            track.RegisterCallback<MouseEnterEvent>(_ => track.style.backgroundColor = trackHover);
-            track.RegisterCallback<MouseLeaveEvent>(_ => track.style.backgroundColor = trackColor);
-            return track;
+            Label name = Theme.MakeText(who, Theme.TextPrimary);
+            Label address = Theme.MakeText(ShortUrl(url, maxChars), Theme.TextMuted);
+            name.enableRichText = address.enableRichText = false;
+            parent.Add(name);
+            parent.Add(address);
         }
 
-        private static string Truncate(string s, int max)
+        /// <summary>
+        /// Build the vote-skip control: a button that is also a progress bar. Fill width
+        /// represents votes/threshold so the tally is visible at a glance. Clicking it
+        /// toggles the local player's vote.
+        /// </summary>
+        private static Button MakeVoteSkipButton(int votes, int needed, bool voted)
         {
-            if (string.IsNullOrEmpty(s)) return "";
+            // Clamp progress to [0, 1] — if for some reason votes exceeds needed (e.g.
+            // server already advanced), avoid a fill wider than the button.
+            float progress = needed > 0 ? Mathf.Clamp01((float)votes / needed) : 0f;
+
+            Button b = Theme.MakeRowButton("", Plugin.ToggleVoteSkip);
+            b.style.alignItems = Align.Center;
+            b.style.justifyContent = Justify.Center;
+
+            // Clicks go through to the button. The fill is the full accent once your own
+            // vote is part of it.
+            var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+            Theme.Cover(fill);
+            fill.style.right = StyleKeyword.Auto;
+            fill.style.width = Length.Percent(progress * 100f);
+            fill.style.backgroundColor = voted ? Theme.AccentDim : Theme.AccentFilm;
+            b.Add(fill);
+
+            Label text = Theme.MakeLabel((voted ? "VOTED SKIP (" : "VOTE SKIP (") + votes + "/" + needed + ")",
+                Theme.TEXT_SMALL, Theme.TextPrimary);
+            b.Add(text);
+            ButtonFace.Of(b).SetInk(text, Theme.TextPrimary, Theme.InkOnLit);
+            return b;
+        }
+
+        /// <summary>An address without what they all start with, at most <paramref name="max"/> characters long.</summary>
+        private static string ShortUrl(string url, int max)
+        {
+            string s = url ?? "";
+            foreach (string start in new[] { "https://", "http://", "www." })
+                if (s.StartsWith(start, StringComparison.OrdinalIgnoreCase)) s = s.Substring(start.Length);
             return s.Length <= max ? s : s.Substring(0, max - 1) + "…";
         }
 
         private static void BuildFooter(VisualElement card)
         {
-            var footer = new VisualElement();
-            footer.style.flexDirection   = FlexDirection.Row;
-            footer.style.justifyContent  = Justify.SpaceBetween;
-            footer.style.alignItems      = Align.Center;
-            footer.style.paddingLeft     = 14f;
-            footer.style.paddingRight    = 14f;
-            footer.style.paddingTop      = 9f;
-            footer.style.paddingBottom   = 9f;
-            footer.style.backgroundColor = new Color(0.06f, 0.06f, 0.08f);
-            footer.style.flexShrink = 0f;
+            VisualElement footer = Theme.MakeFooter();
+            footer.style.paddingTop = footer.style.paddingBottom = 12f;
             card.Add(footer);
 
-            var leftButtons = new VisualElement();
-            leftButtons.style.flexDirection = FlexDirection.Row;
-            leftButtons.style.alignItems = Align.Center;
-            footer.Add(leftButtons);
-
-            var steamBtn = CreateStyledButton("Open in Steam Browser", new Color(0.2f, 0.45f, 0.7f), () =>
+            Button steam = Theme.MakeFooterButton("Steam browser", () =>
             {
                 string url = _urlField != null ? _urlField.value.Trim() : _url;
                 TryOpenSteamBrowser(url);
                 if (!SteamManager.IsInitialized) OpenExternal(url);
             });
-            steamBtn.style.marginRight = 8f;
-            leftButtons.Add(steamBtn);
+            steam.style.marginLeft = 0f;
+            footer.Add(steam);
 
-            var extBtn = CreateStyledButton("External Browser", new Color(0.35f, 0.35f, 0.4f), () =>
+            footer.Add(Theme.MakeFooterButton("My browser", () =>
             {
                 string url = _urlField != null ? _urlField.value.Trim() : _url;
                 OpenExternal(url);
-            });
-            leftButtons.Add(extBtn);
+            }));
 
             // Rules-acknowledgement notice — any way of dismissing/leaving this MOTD
-            // (Got it!, X, opening an external browser) is treated as the player
+            // (Got it!, Close, opening an external browser) is treated as the player
             // acknowledging the server rules, so state it where they can't miss it.
-            var rulesNotice = new Label("Closing this window means you agree to the server rules.");
-            rulesNotice.style.fontSize = 12f;
-            rulesNotice.style.color = new Color(0.3f, 0.55f, 1f);
-            rulesNotice.style.unityFontStyleAndWeight = FontStyle.Bold;
-            rulesNotice.style.unityTextAlign = TextAnchor.MiddleCenter;
-            rulesNotice.style.whiteSpace = WhiteSpace.Normal;
-            rulesNotice.style.flexShrink = 1f;
-            rulesNotice.style.marginLeft = 16f;
-            rulesNotice.style.marginRight = 6f;
-            footer.Add(rulesNotice);
+            Label rules = Theme.MakeText("Closing this window means you agree to the server rules.", Theme.TextPrimary);
+            rules.style.unityTextAlign = TextAnchor.MiddleRight;
+            Theme.TakeShare(rules, 1f);
+            rules.style.marginLeft = Theme.PAD;
+            rules.style.marginRight = Theme.GAP;
+            footer.Add(rules);
 
-            var gotItBtn = CreateStyledButton("Got it!", new Color(0.3f, 0.55f, 1f), Hide);
-            gotItBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            footer.Add(gotItBtn);
+            footer.Add(Theme.MakeFooterButton("Got it!", Hide, primary: true));
         }
 
         private static void OpenExternal(string url)
@@ -3260,126 +2378,100 @@ namespace WebsiteMOTD
             }
         }
 
+        // ─── Controls ───────────────────────────────────────────────
+
         /// <summary>
-        /// Custom slider built from plain VisualElements — fully styled, works in all Unity versions.
-        /// width &lt; 0 means flexGrow=1 (fill available space).
-        /// setter: Action that updates the visual position without triggering onChange.
+        /// Run something when Return is pressed in a text field. On the way down to the
+        /// field's inner element: that one swallows the key on the way back up.
         /// </summary>
-        private static void AddCustomSlider(VisualElement parent, float width, float initialValue,
-            Action<float> onChange, out Action<float> setter)
+        private static void OnReturn(TextField field, Action action)
+        {
+            field.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode != KeyCode.Return && e.keyCode != KeyCode.KeypadEnter) return;
+                action();
+                e.StopPropagation();
+            }, TrickleDown.TrickleDown);
+        }
+
+        /// <summary>Draw something now, and again each time a setting moves while it is on screen.</summary>
+        private static void KeepCurrent(VisualElement e, Action draw)
+        {
+            draw();
+            e.RegisterCallback<AttachToPanelEvent>(_ => { draw(); SettingsMoved += draw; });
+            e.RegisterCallback<DetachFromPanelEvent>(_ => SettingsMoved -= draw);
+        }
+
+        private static float HeardVolume() => _isMuted ? 0f : _globalVolume;
+
+        private static Button MakeMuteButton()
+        {
+            Button b = Theme.MakeButton("", ToggleMute);
+            KeepCurrent(b, () =>
+            {
+                b.text = _isMuted ? "MUTED" : "MUTE";
+                Theme.SetChosen(b, _isMuted);
+            });
+            return b;
+        }
+
+        private static VisualElement MakeVolumeSlider() => MakeSlider(120f, HeardVolume, SetVolume);
+
+        /// <summary>
+        /// Custom slider built from plain VisualElements — fully styled, works in all Unity
+        /// versions. Goes from 0 to 1.
+        ///
+        /// <paramref name="set"/> runs for every step of a drag. ClientMOTD.json is written
+        /// once, when the drag is over.
+        /// </summary>
+        private static VisualElement MakeSlider(float width, Func<float> get, Action<float> set)
         {
             var track = new VisualElement();
-            if (width < 0)
-                track.style.flexGrow = 1f;
-            else
-                track.style.width = width;
-            track.style.height          = 4f;
-            track.style.marginTop       = 8f;
-            track.style.marginBottom    = 8f;
-            track.style.backgroundColor = new Color(0.18f, 0.18f, 0.23f);
-            track.style.borderTopLeftRadius     = 2f;
-            track.style.borderTopRightRadius    = 2f;
-            track.style.borderBottomLeftRadius  = 2f;
-            track.style.borderBottomRightRadius = 2f;
-            track.style.position  = Position.Relative;
+            track.style.width = width;
+            track.style.height = Theme.ROW_BTN_H;
+            track.style.marginLeft = Theme.GAP;
             track.style.flexShrink = 0f;
+            track.style.backgroundColor = Theme.Well;
 
             // Filled portion
-            var fill = new VisualElement();
-            fill.style.position  = Position.Absolute;
-            fill.style.left      = 0f;
-            fill.style.top       = 0f;
-            fill.style.bottom    = 0f;
-            fill.style.width     = new Length(Mathf.Clamp01(initialValue) * 100f, LengthUnit.Percent);
-            fill.style.backgroundColor = new Color(0.35f, 0.6f, 1f);
-            fill.style.borderTopLeftRadius     = 2f;
-            fill.style.borderTopRightRadius    = 2f;
-            fill.style.borderBottomLeftRadius  = 2f;
-            fill.style.borderBottomRightRadius = 2f;
+            var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+            Theme.Cover(fill);
+            fill.style.right = StyleKeyword.Auto;
+            fill.style.backgroundColor = Theme.AccentFilm;
             track.Add(fill);
 
-            // Thumb
-            var thumb = new VisualElement();
-            thumb.style.position  = Position.Absolute;
-            thumb.style.width     = 12f;
-            thumb.style.height    = 12f;
-            thumb.style.top       = -4f;
-            thumb.style.left      = new Length(Mathf.Clamp01(initialValue) * 100f, LengthUnit.Percent);
-            thumb.style.backgroundColor = Color.white;
-            thumb.style.borderTopLeftRadius     = 6f;
-            thumb.style.borderTopRightRadius    = 6f;
-            thumb.style.borderBottomLeftRadius  = 6f;
-            thumb.style.borderBottomRightRadius = 6f;
+            var thumb = new VisualElement { pickingMode = PickingMode.Ignore };
+            Theme.Cover(thumb);
+            thumb.style.right = StyleKeyword.Auto;
+            thumb.style.width = Theme.SLIDER_THUMB;
+            Theme.LightUnderPointer(track, thumb);
             track.Add(thumb);
 
-            // Visual-only update (no onChange)
-            Action<float> updateVisual = v =>
-            {
-                v = Mathf.Clamp01(v);
-                fill.style.width = new Length(v * 100f, LengthUnit.Percent);
-                thumb.style.left = new Length(v * 100f, LengthUnit.Percent);
-            };
-            setter = updateVisual;
+            // The thumb stays inside the track, so its middle travels a thumb's width less.
+            float travel = width - Theme.SLIDER_THUMB;
+            KeepCurrent(track, () => fill.style.width = thumb.style.left = Mathf.Clamp01(get()) * travel);
 
             // Pointer interaction
             bool dragging = false;
-            Action<float> applyDrag = v =>
-            {
-                updateVisual(v);
-                onChange?.Invoke(v);
-            };
+            void Drag(float x) => set(Mathf.Clamp01((x - Theme.SLIDER_THUMB * 0.5f) / travel));
 
             track.RegisterCallback<PointerDownEvent>(e =>
             {
                 dragging = true;
                 track.CapturePointer(e.pointerId);
-                float w = track.resolvedStyle.width;
-                if (w > 0) applyDrag(e.localPosition.x / w);
+                Drag(e.localPosition.x);
             });
-            track.RegisterCallback<PointerMoveEvent>(e =>
-            {
-                if (!dragging) return;
-                float w = track.resolvedStyle.width;
-                if (w > 0) applyDrag(e.localPosition.x / w);
-            });
-            track.RegisterCallback<PointerUpEvent>(e =>
+            track.RegisterCallback<PointerMoveEvent>(e => { if (dragging) Drag(e.localPosition.x); });
+            track.RegisterCallback<PointerUpEvent>(e => track.ReleasePointer(e.pointerId));
+            // The end of every drag: letting go releases the pointer above, and it is also
+            // lost when the slider goes off screen in the middle of one.
+            track.RegisterCallback<PointerCaptureOutEvent>(_ =>
             {
                 if (!dragging) return;
                 dragging = false;
-                track.ReleasePointer(e.pointerId);
+                SaveSettings();
             });
-
-            parent.Add(track);
-        }
-
-        private static Button CreateStyledButton(string text, Color accentColor, Action onClick)
-        {
-            var btn = new Button(onClick);
-            btn.text = text;
-            btn.style.fontSize        = 13f;
-            btn.style.backgroundColor = accentColor;
-            btn.style.color           = Color.white;
-            btn.style.paddingLeft     = 16f;
-            btn.style.paddingRight    = 16f;
-            btn.style.paddingTop      = 7f;
-            btn.style.paddingBottom   = 7f;
-            // Center label both axes — Unity Button's default is upper-left, which
-            // leaves the text hugging a corner inside our taller/wider buttons.
-            btn.style.unityTextAlign  = TextAnchor.MiddleCenter;
-            btn.style.borderTopLeftRadius     = 4f;
-            btn.style.borderTopRightRadius    = 4f;
-            btn.style.borderBottomLeftRadius   = 4f;
-            btn.style.borderBottomRightRadius  = 4f;
-
-            var hoverColor = new Color(
-                Mathf.Min(accentColor.r + 0.15f, 1f),
-                Mathf.Min(accentColor.g + 0.15f, 1f),
-                Mathf.Min(accentColor.b + 0.15f, 1f)
-            );
-            btn.RegisterCallback<MouseEnterEvent>(e => btn.style.backgroundColor = hoverColor);
-            btn.RegisterCallback<MouseLeaveEvent>(e => btn.style.backgroundColor = accentColor);
-
-            return btn;
+            return track;
         }
     }
 
@@ -3407,14 +2499,14 @@ namespace WebsiteMOTD
     }
 
     /// <summary>
-    /// Persistent poller that toggles the MOTD overlay when F2 is pressed.
+    /// Persistent poller that toggles the MOTD overlay when Ctrl+F2 is pressed.
     /// Lives for the lifetime of the plugin (separate from the ESC poller, which
     /// only exists while the overlay is open). Uses device-level Keyboard.current
     /// polling so this still works even when our BlockGameplayInput has disabled
     /// every InputActionMap — and is cross-platform (Unity Input System works on
     /// Linux too), so this never reaches the native WebView code path on its own.
     /// MOTDUI.Show internally falls back to the Steam overlay on non-Windows, so
-    /// pressing F2 on Linux is safe: it never tries to load WebView.dll.
+    /// pressing it on Linux is safe: it never tries to load WebView.dll.
     /// </summary>
     internal class MOTDHotkeyPoller : MonoBehaviour
     {
@@ -3428,16 +2520,8 @@ namespace WebsiteMOTD
             try
             {
                 var kb = Keyboard.current;
-                if (kb != null && kb.f2Key.wasPressedThisFrame)
-                {
-                    // Use IsAnyOverlayVisible so F2 also dismisses the trust-
-                    // confirm dialog — otherwise pressing F2 with the dialog up
-                    // would re-trigger Show and just rebuild the same dialog.
-                    if (MOTDUI.IsAnyOverlayVisible)
-                        MOTDUI.Hide();
-                    else
-                        MOTDUI.Show(Plugin.MOTD_URL);
-                }
+                if (kb != null && kb.f2Key.wasPressedThisFrame && kb.ctrlKey.isPressed)
+                    MOTDUI.OnHotkeyPressed();
 
                 // While the overlay is open, periodically catch action maps that
                 // got enabled after we did our initial sweep (e.g. mods that

@@ -46,6 +46,29 @@ namespace WebsiteMOTD
         private static extern void _CWebViewPlugin_EvaluateJS(IntPtr instance, string js);
         [DllImport("WebView")]
         private static extern string _CWebViewPlugin_GetMessage(IntPtr instance);
+        [DllImport("WebView")]
+        private static extern bool _CWebViewPlugin_IsHealthy(IntPtr instance);
+
+        /// <summary>
+        /// Poll the native health flag for the shared instance. Degrades to
+        /// "assume healthy" on a WebView.dll that predates the export, so an old
+        /// native plugin behaves exactly as it did before.
+        /// </summary>
+        private static bool CheckSharedHealth()
+        {
+            if (!_isHealthySupported) return true;
+            try { return _CWebViewPlugin_IsHealthy(_sharedWebView); }
+            catch (EntryPointNotFoundException)
+            {
+                _isHealthySupported = false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.LogError("WorldScreen health check threw: " + ex.Message);
+                return false;
+            }
+        }
 
         // ─── Shared state (single webview for all screens) ──────────
         private static IntPtr _sharedWebView = IntPtr.Zero;
@@ -53,6 +76,10 @@ namespace WebsiteMOTD
         private static byte[] _sharedTextureBuffer;
         private static ulong _sharedLastGen;
         private static bool _bitmapGenSupported = true;
+        // Set once the shared native instance reports itself unusable; the
+        // screens then hold their last frame instead of driving a dead webview.
+        private static bool _sharedNativeDead;
+        private static bool _isHealthySupported = true;   // false → DLL predates the export
         private static float _lastLoadTime;  // Unity time of last page load (for adaptive refresh)
 
         // 1080p texture for the in-world screens. 720p was visibly soft up close
@@ -799,6 +826,10 @@ namespace WebsiteMOTD
             _sharedTextureBuffer = null;
             _sharedLastGen = 0;
             _consecutiveStaticChecks = 0;
+            // A fresh instance gets a fresh verdict — otherwise a single death
+            // would freeze the screens for the rest of the session even after a
+            // successful respawn.
+            _sharedNativeDead = false;
         }
 
         // ─── Per-frame update ───────────────────────────────────────
@@ -812,6 +843,21 @@ namespace WebsiteMOTD
 
         void Update()
         {
+            // Native health gate — same contract as the overlay (see
+            // MOTDWebView.CheckNativeHealth). When the shared WebView2 instance
+            // dies (browser process gone, or the plugin caught a hardware fault)
+            // every further native call is pointless at best, so stop driving it
+            // and leave the last captured frame on the quads. The screens go
+            // static instead of black, and the game keeps running.
+            if (_isPrimary && _sharedWebView != IntPtr.Zero && !_sharedNativeDead && !CheckSharedHealth())
+            {
+                _sharedNativeDead = true;
+                Plugin.LogError("WorldScreen: native WebView instance died — freezing the in-world screens "
+                    + "on the last captured frame.");
+                TrySetCaptureLoop(false, IdleCaptureMs);
+            }
+            if (_sharedNativeDead) return;
+
             // Only the primary screen drives the shared webview
             if (_isPrimary && _sharedWebView != IntPtr.Zero)
             {
@@ -1008,13 +1054,29 @@ namespace WebsiteMOTD
         /// and a w×h-sized buffer could then be overflowed by the native memcpy.
         /// RenderInto additionally reports the size of the exact frame it copied
         /// under the same lock, so the upload size always matches the pixels.
+        ///
+        /// Windows display scaling can make the frame a few pixels larger than the
+        /// rect we asked for (1922×1082 at 175 %, 1922×1080 at 225 %), and dropping
+        /// those frames would leave the screens white. So the buffer grows, and the
+        /// same frame is taken again at once: a page that stands still may not
+        /// produce another one.
         /// </summary>
         private static void UploadSharedBitmap()
         {
             int maxBytes = TEX_WIDTH * TEX_HEIGHT * 4;
-            if (_sharedTextureBuffer == null || _sharedTextureBuffer.Length != maxBytes)
+            if (_sharedTextureBuffer == null || _sharedTextureBuffer.Length < maxBytes)
                 _sharedTextureBuffer = new byte[maxBytes];
 
+            int need = CopySharedBitmap();
+            if (need <= _sharedTextureBuffer.Length) return;
+            _sharedTextureBuffer = new byte[need];
+            CopySharedBitmap();
+        }
+
+        /// <summary>Uploads the current native frame if it fits the buffer. Returns the bytes it takes.</summary>
+        private static int CopySharedBitmap()
+        {
+            int maxBytes = _sharedTextureBuffer.Length;
             var gch = GCHandle.Alloc(_sharedTextureBuffer, GCHandleType.Pinned);
             try
             {
@@ -1033,7 +1095,7 @@ namespace WebsiteMOTD
                     if (_renderIntoSupported)
                     {
                         if (copied > 0) UploadPixels(ptr, w, h);
-                        return;
+                        return w * h * 4;
                     }
                 }
 
@@ -1042,9 +1104,11 @@ namespace WebsiteMOTD
                 // racing in can produce one torn frame that self-corrects next frame.
                 int fw = _CWebViewPlugin_BitmapWidth(_sharedWebView);
                 int fh = _CWebViewPlugin_BitmapHeight(_sharedWebView);
-                if (fw <= 0 || fh <= 0) return;
+                if (fw <= 0 || fh <= 0) return 0;
+                if (fw * fh * 4 > maxBytes) return fw * fh * 4;
                 _CWebViewPlugin_Render(_sharedWebView, ptr);
                 UploadPixels(ptr, fw, fh);
+                return fw * fh * 4;
             }
             finally { gch.Free(); }
         }

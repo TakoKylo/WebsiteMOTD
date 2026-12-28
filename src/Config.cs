@@ -32,10 +32,14 @@ namespace WebsiteMOTD
             return configDir;
         }
 
-        /// <summary>Mod DLL directory — used as a legacy-migration source.</summary>
+        /// <summary>
+        /// The mod's own folder — used as a legacy-migration source. Old versions kept
+        /// their files next to the DLL, which was directly in this folder before it
+        /// moved to a B&lt;build&gt; subfolder.
+        /// </summary>
         public static string DllDir()
         {
-            return Path.GetDirectoryName(typeof(ConfigPaths).Assembly.Location) ?? "";
+            return PuckCompat.ModRootDir;
         }
 
         /// <summary>
@@ -345,10 +349,11 @@ namespace WebsiteMOTD
         public float zoom = 1.0f;
         public List<string> trusted_sites = new List<string>();
 
-        // Set true when the player clicks "Deny" on the MOTD join dialog. Opted-out
-        // players get no auto-overlay on join AND no in-world web content at all (no
-        // rink screens, no OpenWorld theatre claim, no queued videos). Cleared the
-        // next time they choose to open a site. Persisted so the choice sticks.
+        // Set true when the player clicks "Deny & opt out" on the MOTD join dialog
+        // (plain "Deny" saves nothing). Opted-out players get no auto-overlay on join
+        // AND no in-world web content at all (no rink screens, no OpenWorld theatre
+        // claim, no queued videos). Cleared the next time they choose to open a site.
+        // Persisted so the choice sticks.
         public bool opted_out = false;
 
         // ── World/theatre video tuning (smoothness ↔ sharpness/CPU) ──
@@ -400,7 +405,7 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// True if the player denied the MOTD on the join confirmation dialog.
+        /// True if the player chose "Deny &amp; opt out" on the join confirmation dialog.
         /// Opted-out clients get no auto-overlay on join and no in-world
         /// screens/theatre/queue content. Cleared when they next open a site.
         /// </summary>
@@ -495,7 +500,7 @@ namespace WebsiteMOTD
             _loaded = true;
 
             // No client config on dedicated servers.
-            if (Plugin.IsDedicatedServer()) return;
+            if (Plugin.IsHeadless()) return;
 
             string configDir = ConfigPaths.ConfigDir();
             string dllDir    = ConfigPaths.DllDir();
@@ -622,7 +627,7 @@ namespace WebsiteMOTD
 
         private static void Save()
         {
-            if (Plugin.IsDedicatedServer()) return;
+            if (Plugin.IsHeadless()) return;
             if (_path == null)
                 _path = Path.Combine(ConfigPaths.ConfigDir(), "ClientMOTD.json");
             try

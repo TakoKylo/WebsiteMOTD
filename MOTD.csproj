@@ -5,16 +5,40 @@
     <LangVersion>12.0</LangVersion>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <OutputPath>C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\WebsiteMOTD\</OutputPath>
-    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Description>Website MOTD - Shows a rules webpage when players join</Description>
+
+    <!-- The Puck build this DLL is made for. Puck loads a plugin from Plugins\<Mod>\B<build>\
+         (the highest B<n> folder that is not newer than the running game) and only calls it
+         compatible on an exact match. Change it together with libs\ when the game updates. -->
+    <GameBuild>1692</GameBuild>
+
+    <!-- The mod's folder: the DLL goes into its B<build>\ folder, native\ next to that.
+         Build somewhere else with: dotnet build -p:PluginDir=C:\some\folder -->
+    <PluginDir Condition="'$(PluginDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\WebsiteMOTD</PluginDir>
+    <ModRoot>$([MSBuild]::EnsureTrailingSlash('$(PluginDir)'))</ModRoot>
+    <OutputPath>$(ModRoot)B$(GameBuild)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!-- Unity's modules are built for netstandard 2.1, whose types live in the game's own
+         mscorlib and not in .NET Framework 4.8's. So the runtime comes from libs\ as well. -->
+    <NoStdLib>true</NoStdLib>
+    <NoCompilerStandardLib>true</NoCompilerStandardLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Reference game DLLs from libs/ without copying them to output -->
-    <Libs Include="libs\*.dll" Exclude="libs\System.*.dll" />
-    <Reference Include="@(Libs)">
-      <HintPath>%(Libs.FullPath)</HintPath>
+    <!-- Copied into libs\ from Puck_Data\Managed\ of B$(GameBuild). Named one by one because
+         libs\ also holds files from older builds, which must not be mixed with these. -->
+    <GameRef Include="0Harmony;Puck;Puck.Core;Puck.UI;Assembly-CSharp-firstpass" />
+    <GameRef Include="UnityEngine.CoreModule;UnityEngine.UIElementsModule;UnityEngine.UIModule;UnityEngine.UI" />
+    <GameRef Include="UnityEngine.TextCoreTextEngineModule;UnityEngine.TextCoreFontEngineModule;UnityEngine.TextRenderingModule" />
+    <GameRef Include="UnityEngine.IMGUIModule;UnityEngine.PhysicsModule;UnityEngine.AudioModule" />
+    <GameRef Include="UnityEngine.JSONSerializeModule;UnityEngine.InputLegacyModule" />
+    <GameRef Include="Unity.Collections;Unity.InputSystem;Unity.Netcode.Runtime" />
+    <GameRef Include="com.rlabrecque.steamworks.net;Newtonsoft.Json" />
+    <GameRef Include="netstandard;mscorlib;System;System.Core;System.Memory" />
+    <Reference Include="@(GameRef)">
+      <HintPath>$(MSBuildProjectDirectory)\libs\%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
@@ -27,7 +51,7 @@
   <Target Name="CopyNativeFiles" AfterTargets="Build">
     <!-- Use MSBuild Copy task — no shell, no UAC prompt, creates output dirs automatically -->
     <Copy SourceFiles="@(NativeContent)"
-          DestinationFiles="@(NativeContent->'$(OutputPath)native\%(RecursiveDir)%(Filename)%(Extension)')"
+          DestinationFiles="@(NativeContent->'$(ModRoot)native\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true"
           ContinueOnError="true" />
   </Target>

@@ -23,7 +23,7 @@ template <class Work> static void With(int id, Work work) {
     Guard([&] { if (auto page = Find(id)) Browser::Do([page, work] { page->WhenReady(work); }); });
 }
 
-EXPORT int Motd_Version() { return 1; }
+EXPORT int Motd_Version() { return 2; }
 
 // The version of Microsoft's WebView2 on this PC. 0: there is none.
 EXPORT int Motd_Runtime(wchar_t* version, int capacity) {
@@ -56,13 +56,27 @@ EXPORT void Motd_Serve(const wchar_t* url, const wchar_t* type, const wchar_t* h
     Guard([&] { Browser::Serve(Str(url), { Str(type), Str(headers), std::string((const char*)body, (size_t)length) }); });
 }
 
+// Safe mode, for a PC where the game has crashed without it. Pages opened from now on have nothing in the game but the
+// browser itself: no capture by Windows, no graphics device of their own, no texture shared with the game's. Their
+// pictures come by the slow road. MOTD_PICTURES=slow in the environment does the same.
+static std::atomic<bool> g_safe{ false };
+EXPORT void Motd_Safe(int safe) { g_safe = safe != 0; }
+
+static bool IsSafe() {
+    static const bool always = [] {
+        wchar_t value[8] = L"";
+        return GetEnvironmentVariableW(L"MOTD_PICTURES", value, ARRAYSIZE(value)) > 0 && !_wcsicmp(value, L"slow");
+    }();
+    return always || g_safe;
+}
+
 EXPORT int Motd_Open(int width, int height, float scale, int muted) {
     int id = 0;
     Guard([&] {
         std::shared_ptr<Page> page;
         {
             std::lock_guard<std::mutex> hold(g_pagesLock);
-            page = std::make_shared<Page>(g_next++, width, height, scale > 0 ? scale : 1.0, muted != 0);
+            page = std::make_shared<Page>(g_next++, width, height, scale > 0 ? scale : 1.0, muted != 0, IsSafe());
             g_open[page->id] = page;
         }
         Browser::Open(page);

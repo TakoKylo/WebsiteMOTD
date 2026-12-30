@@ -28,7 +28,7 @@ struct MouseInput {
 // browser does can make the game wait. Everything marked "browser thread" runs on that thread.
 class Page : public std::enable_shared_from_this<Page> {
 public:
-    Page(int id, int width, int height, double scale, bool muted) : id(id), width_(width), height_(height), scale_(scale), muted_(muted) {}
+    Page(int id, int width, int height, double scale, bool muted, bool safe) : id(id), width_(width), height_(height), scale_(scale), muted_(muted), safe_(safe) {}
 
     const int id;
     std::atomic<int> state{ PageStarting };
@@ -77,6 +77,7 @@ private:
     int width_, height_;
     double scale_;
     bool muted_, visible_ = true;
+    bool safe_;                             // safe mode, see Motd_Safe
     int browser_ = 0;                       // which one it lives in, see Browser::Which
     int attempt_ = 0, tries_ = 0;
     uint64_t againAt_ = 0;

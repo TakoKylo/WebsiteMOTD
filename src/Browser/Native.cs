@@ -13,7 +13,7 @@ namespace WebsiteMOTD
         private const string Dll = "MotdWeb";
 
         /// <summary>The version of <see cref="File"/> this code was written for.</summary>
-        public const int Version = 1;
+        public const int Version = 2;
 
         public const int Starting = 0, Ready = 1, Failed = -1, Closed = -2;     // Motd_State
 
@@ -53,6 +53,7 @@ namespace WebsiteMOTD
         [DllImport(Dll)] public static extern int Motd_Stop(int milliseconds);
         [DllImport(Dll)] public static extern uint Motd_LastFault();
 
+        [DllImport(Dll)] public static extern void Motd_Safe(int safe);
         [DllImport(Dll)] public static extern int Motd_Open(int width, int height, float scale, int muted);
         [DllImport(Dll)] public static extern void Motd_Close(int page);
         [DllImport(Dll)] public static extern int Motd_State(int page);

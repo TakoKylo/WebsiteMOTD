@@ -30,7 +30,7 @@ namespace WebsiteMOTD
     public class Plugin : IPuckPlugin
     {
         public static string MOD_NAME = "WebsiteMOTD";
-        public static string MOD_VERSION = "1.3.0";
+        public static string MOD_VERSION = "1.4.0";
 
         private Harmony _harmony;
 
@@ -1899,7 +1899,7 @@ namespace WebsiteMOTD
 
             if (cmd == "/web" || cmd == "/motd" || cmd == "/browser")
             {
-                // Sub-command: /motd webview [on|off|steam]  → toggle the native in-game
+                // Sub-command: /motd webview [on|off|safe|fast|steam]  → toggle the native in-game
                 // browser (crash kill switch). Anything else opens the page.
                 string argLower = arg.ToLowerInvariant();
                 if (argLower == "webview" || argLower.StartsWith("webview "))

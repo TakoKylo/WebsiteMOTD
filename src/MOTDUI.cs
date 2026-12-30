@@ -285,16 +285,17 @@ namespace WebsiteMOTD
             heading.style.marginBottom = Theme.GAP;
             box.Add(heading);
 
-            string why = WebViewGate.DisabledReason;
+            string why = WebViewGate.WhyDisabled;
             Label sub = Theme.MakeText(why == null
                 ? "The in-game browser could not be started. The buttons below open the page in another one."
-                : char.ToUpperInvariant(why[0]) + why.Substring(1).TrimEnd('.') + ".\n\nYou can still queue videos and vote, and watch them in the Steam browser.", Theme.TextPrimary);
+                : why + "\n\nYou can still queue videos and vote, and watch them in the Steam browser.", Theme.TextPrimary);
             sub.style.unityTextAlign = TextAnchor.MiddleCenter;
             box.Add(sub);
             if (!WebViewGate.CouldUseSteam) return;
 
-            Label steam = Theme.MakeText("Steam's own browser can also show pages and videos in here, on any system. "
-                + "That is new, and has only been tried on Windows so far.", Theme.TextPrimary);
+            Label steam = Theme.MakeText(Browser.IsSupportedPlatform
+                ? "Steam's own browser can also show pages and videos in here. It is new in this mod, and none of it runs inside the game."
+                : "Steam's own browser can also show pages and videos in here, on any system. That is new, and has only been tried on Windows so far.", Theme.TextPrimary);
             steam.style.unityTextAlign = TextAnchor.MiddleCenter;
             steam.style.marginTop = Theme.PAD;
             steam.style.marginBottom = Theme.GAP;
@@ -1044,12 +1045,23 @@ namespace WebsiteMOTD
                 "How sharp all of these screens are. Lower is easier on an older graphics card.",
                 () => (_screenResolutionScale - 0.4f) / 0.6f, v => SetScreenResolutionScale(0.4f + v * 0.6f),   // 0.4 to 1.0
                 () => Mathf.RoundToInt(1080f * _screenResolutionScale) + "p");
+            // Only for a way out of it: what gets a player into it is a crash.
+            if (ClientConfig.WebViewSafe && WebViewGate.Allowed && !WebViewGate.UsesSteam)
+                AddSwitchRow(display, "Safe mode", "For when the game crashes with the browser on. Video is choppier with it.",
+                    () => ClientConfig.WebViewSafe, LeaveSafeMode);
 
             VisualElement sound = Theme.MakeSection(scroll, "Sound");
             AddSliderRow(sound, "Volume", "For the page and for all of the screens.",
                 HeardVolume, SetVolume,
                 () => Mathf.RoundToInt(HeardVolume() * 100f) + "%");
             AddSwitchRow(sound, "Mute", "No sound from either of them.", () => _isMuted, ToggleMute);
+        }
+
+        private static void LeaveSafeMode()
+        {
+            string url = _url;
+            WebViewGate.SwitchOn(steam: false, safe: false);    // closes this window and its page
+            ShowConfirmed(url);
         }
 
         /// <summary>

@@ -102,7 +102,7 @@ static std::map<std::string, int> Handles() {
 
 struct Options {
     std::string dll, url, shot, page, script, every, profile, extension, arguments; std::vector<std::pair<std::string, std::string>> serve;
-    int width = 1920, height = 1080, fps = 144; double seconds = 10, wait = 3, killUntil = 0; bool bytes = false, input = false, kill = false, windows = false, loud = false; int opens = 0, crash = 0; double scale = 1; int clickX = -1, clickY = -1; bool hover = false;
+    int width = 1920, height = 1080, fps = 144; double seconds = 10, wait = 3, killUntil = 0; bool bytes = false, safe = false, input = false, kill = false, windows = false, loud = false; int opens = 0, crash = 0; double scale = 1; int clickX = -1, clickY = -1; bool hover = false;
 };
 
 struct Stats {
@@ -233,6 +233,7 @@ static int Run(const Options& o) {
     API(void, Motd_Setup, const wchar_t*, const wchar_t*, const wchar_t*, IUnknown*, int);
     API(int, Motd_Runtime, wchar_t*, int);
     API(void, Motd_Serve, const wchar_t*, const wchar_t*, const wchar_t*, const void*, int);
+    API(void, Motd_Safe, int);
     API(int, Motd_Open, int, int, float, int);
     API(void, Motd_Close, int);
     API(void, Motd_Go, int, const wchar_t*);
@@ -262,6 +263,7 @@ static int Run(const Options& o) {
         bool js = one.second.size() > 3 && one.second.substr(one.second.size() - 3) == ".js";
         Motd_Serve(Wide(one.first).c_str(), js ? L"text/javascript; charset=utf-8" : L"text/html; charset=utf-8", L"", body.data(), (int)body.size());
     }
+    if (o.safe) Motd_Safe(1);
     double t = Now();
     int page = Motd_Open(o.width, o.height, (float)o.scale, o.loud ? 0 : 1);
     if (!o.every.empty()) Motd_RunOnEveryPage(page, Wide(Load(o.every)).c_str());
@@ -277,9 +279,10 @@ static int Run(const Options& o) {
         double from = Now(); bool got = false;
         ID3D11Resource* resource = nullptr;
         if (Motd_AsBytes(page)) {
-            int need = Motd_Read(page, buffer.data(), (int)buffer.size(), number, &w, &h, &number);
-            if (need > 0 && need != (int)buffer.size()) { buffer.resize(need); need = Motd_Read(page, buffer.data(), need, number, &w, &h, &number); }
+            int nw = 0, nh = 0, need = Motd_Read(page, buffer.data(), (int)buffer.size(), number, &nw, &nh, &number);
+            if (need > 0 && need != (int)buffer.size()) { buffer.resize(need); need = Motd_Read(page, buffer.data(), need, number, &nw, &nh, &number); }
             got = need > 0;
+            if (got) { w = nw; h = nh; }
         } else if (Motd_Take(page, &frame)) { static_cast<ID3D11ShaderResourceView*>(frame.view)->GetResource(&resource); w = frame.width; h = frame.height; }
         if (measuring) s.work.push_back(Now() - from);
         if (resource) { std::vector<uint8_t> strip; if (Fetch(resource, std::min(448, w), std::min(5, h), strip)) Note(s, strip.data() + (size_t)4 * std::min(448, w) * 4, Now()); }
@@ -422,7 +425,7 @@ int main(int argc, char** argv) {
         std::string a = argv[i]; auto v = [&] { return std::string(i + 1 < argc ? argv[++i] : ""); };
         if (a == "--dll") o.dll = v(); else if (a == "--url") o.url = v(); else if (a == "--page") o.page = v(); else if (a == "--shot") o.shot = v();
         else if (a == "--size") sscanf_s(v().c_str(), "%dx%d", &o.width, &o.height); else if (a == "--seconds") o.seconds = atof(v().c_str()); else if (a == "--wait") o.wait = atof(v().c_str());
-        else if (a == "--fps") o.fps = atoi(v().c_str()); else if (a == "--bytes") o.bytes = true; else if (a == "--input") o.input = true; else if (a == "--kill") o.kill = true; else if (a == "--crash") o.crash = atoi(v().c_str()); else if (a == "--kill-until") o.killUntil = atof(v().c_str());
+        else if (a == "--fps") o.fps = atoi(v().c_str()); else if (a == "--bytes") o.bytes = true; else if (a == "--safe") o.safe = true; else if (a == "--input") o.input = true; else if (a == "--kill") o.kill = true; else if (a == "--crash") o.crash = atoi(v().c_str()); else if (a == "--kill-until") o.killUntil = atof(v().c_str());
         else if (a == "--opens") o.opens = atoi(v().c_str()); else if (a == "--script") o.script = v(); else if (a == "--profile") o.profile = v(); else if (a == "--extension") o.extension = v(); else if (a == "--arguments") o.arguments = v();
         else if (a == "--serve") { auto s = v(); size_t cut = s.find('='); o.serve.push_back({ s.substr(0, cut), s.substr(cut + 1) }); }     // <address>=<file>
         else if (a == "--every") o.every = v();         // a script for every page and frame, from a file

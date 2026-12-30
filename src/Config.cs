@@ -373,6 +373,10 @@ namespace WebsiteMOTD
         // opens in the Steam overlay instead. Toggled live via /motd webview on|off,
         // and flipped off automatically after repeated crashes.
         public bool webview_enabled = true;
+        // Safe mode: slower pictures, but as little of the browser in the game as
+        // possible. Set after a crash that was the browser's, or via /motd webview safe,
+        // and cleared via /motd webview fast.
+        public bool webview_safe = false;
         // Pages in the game come from the browser that is part of Steam, which there is on
         // every system, and not from WebView2, which only Windows has. Off unless the player
         // wants it (/motd webview steam): it is new, and has only been tried on Windows.
@@ -449,6 +453,13 @@ namespace WebsiteMOTD
         {
             get { EnsureLoaded(); return _data.steam_browser; }
             set { EnsureLoaded(); if (_data.steam_browser != value) { _data.steam_browser = value; Save(); } }
+        }
+
+        /// <summary>Whether the in-game browser runs in safe mode (WebViewGate).</summary>
+        public static bool WebViewSafe
+        {
+            get { EnsureLoaded(); return _data.webview_safe; }
+            set { EnsureLoaded(); if (_data.webview_safe != value) { _data.webview_safe = value; Save(); } }
         }
 
         /// <summary>Consecutive prior-session WebView crashes detected (WebViewGate).</summary>

@@ -44,7 +44,8 @@ namespace WebsiteMOTD
         {
             Name = name;
             Picture = new WebPicture(forTheWorld);
-            Plugin.Log(name + " page opened, " + width + "x" + height + ".");
+            WebViewGate.MarkNativeInitStarting();
+            Plugin.Log(name + " page opened, " + width + "x" + height + (WebViewGate.UsesSteam ? ", in Steam's browser." : ClientConfig.WebViewSafe ? ", in safe mode." : "."));
         }
 
         /// <summary>After <see cref="Browser.Load"/> has said that there is a browser.</summary>

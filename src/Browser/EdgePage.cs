@@ -18,6 +18,7 @@ namespace WebsiteMOTD
         public EdgePage(string name, int width, int height, float scale, bool forTheWorld) : base(name, width, height, forTheWorld)
         {
             Browser.Prepare();
+            Native.Motd_Safe(ClientConfig.WebViewSafe ? 1 : 0);
             id = Native.Motd_Open(width, height, scale, 0);
             Native.Motd_RunOnEveryPage(id, Browser.Resource("page.js"));
         }

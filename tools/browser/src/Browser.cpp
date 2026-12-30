@@ -114,13 +114,7 @@ static void Tick() {
 
 static DWORD WINAPI Run(void*) {
     SetThreadDescription(GetCurrentThread(), L"MOTD browser");
-    Guard([] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        DispatcherQueueOptions options{ sizeof(options), DQTYPE_THREAD_CURRENT, DQTAT_COM_NONE };
-        winrt::check_hresult(CreateDispatcherQueueController(options,
-            reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(g_composing.queue))));
-        g_composing.composer = wuc::Compositor();
-    });
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     // The browser wants a window to belong to. This one is only an address for messages: it is on
     // no screen, can't become the window in front, and so can't take the keyboard from the game.
     g_window = CreateWindowExW(0, L"STATIC", L"MOTD browser", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -184,7 +178,17 @@ std::shared_ptr<Card> Browser::GraphicsCard() {
     return g_card = Card::Make(game.get(), linear);
 }
 
-wuc::Compositor& Browser::Composer() { return g_composing.composer; }
+// Not before a page asks for it: those in safe mode never do.
+wuc::Compositor& Browser::Composer() {
+    if (!g_composing.queue) {
+        DispatcherQueueOptions options{ sizeof(options), DQTYPE_THREAD_CURRENT, DQTAT_COM_NONE };
+        winrt::check_hresult(CreateDispatcherQueueController(options,
+            reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(g_composing.queue))));
+    }
+    if (!g_composing.composer) g_composing.composer = wuc::Compositor();
+    return g_composing.composer;
+}
+
 HWND Browser::Window() { return g_window; }
 
 void Browser::Serve(std::wstring url, Served what) {
@@ -354,15 +358,6 @@ bool Browser::Stop(int milliseconds) {
 //  A page
 // ---------------------------------------------------------------------------------------------
 
-// "slow" for tests on a PC whose display is off: Windows then puts together 4 pictures a second.
-static bool AlwaysSlow() {
-    static const bool slow = [] {
-        wchar_t value[8] = L"";
-        return GetEnvironmentVariableW(L"MOTD_PICTURES", value, ARRAYSIZE(value)) > 0 && !_wcsicmp(value, L"slow");
-    }();
-    return slow;
-}
-
 void Page::Say(std::wstring message) {
     std::lock_guard<std::mutex> hold(sayLock_);
     if (said_.size() >= 2000) said_.pop_front();    // nobody is listening
@@ -493,12 +488,14 @@ void Page::Created(ICoreWebView2CompositionController* made) {
     ComPtr<ICoreWebView2Controller2> two;
     if (SUCCEEDED(controller_.As(&two))) two->put_DefaultBackgroundColor({ 255, 0, 0, 0 });
 
-    root_ = Browser::Composer().CreateContainerVisual();
-    root_.Size({ (float)width_, (float)height_ });
-    holder_ = Browser::Composer().CreateContainerVisual();
-    holder_.RelativeSizeAdjustment({ 1, 1 });
-    root_.Children().InsertAtTop(holder_);
-    winrt::check_hresult(composition_->put_RootVisualTarget(holder_.as<::IUnknown>().get()));
+    if (!safe_) safe_ = !Guard([&] {
+        root_ = Browser::Composer().CreateContainerVisual();
+        root_.Size({ (float)width_, (float)height_ });
+        holder_ = Browser::Composer().CreateContainerVisual();
+        holder_.RelativeSizeAdjustment({ 1, 1 });
+        root_.Children().InsertAtTop(holder_);
+        winrt::check_hresult(composition_->put_RootVisualTarget(holder_.as<::IUnknown>().get()));
+    });
     Size(width_, height_, scale_);
     Show(visible_);
     Mute(muted_);
@@ -514,11 +511,11 @@ void Page::Created(ICoreWebView2CompositionController* made) {
     for (auto& script : scripts_) AddScript(script);
 
     capturing_ = false;
-    if (AlwaysSlow()) stay_ = true;
+    if (safe_) stay_ = true;
     if (!stay_) Guard([&] { capturing_ = picture->Start(Browser::GraphicsCard(), root_, width_, height_); });
     shownSince_ = GetTickCount64();
     slow_ = !capturing_;
-    Say(capturing_ ? L"picture:capture" : L"picture:slow");
+    Say(capturing_ ? L"picture:capture" : safe_ ? L"picture:safe" : L"picture:slow");
 
     state = PageReady;
     tries_ = 0;

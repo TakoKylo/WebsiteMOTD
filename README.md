@@ -18,7 +18,7 @@ palace where everyone watches the queue together (see _Cinema_ below).
   - [GameGlass.cs](src/GameGlass.cs) — Puck's own panel glass, button looks and screen dimming, used by the overlay.
   - [PuckCompat.cs](src/PuckCompat.cs) — the parts of the game's code that change between builds, in one place.
   - [MOTDWebView.cs](src/MOTDWebView.cs) — the page inside the overlay: its picture, mouse and keyboard.
-  - [WebViewGate.cs](src/WebViewGate.cs) — decides whether the in-game browser may run (platform, runtime, crash safe-mode).
+  - [WebViewGate.cs](src/WebViewGate.cs) — decides whether the in-game browser may run (platform, runtime, crashes), and whether it runs in safe mode. [CrashRecord.cs](src/CrashRecord.cs) — what Windows has on record about a crash.
   - [MOTDWorldScreen.cs](src/MOTDWorldScreen.cs) — the 3D in-world screens that play whatever the queue is showing.
   - [Browser/](src/Browser/) — the in-game browser and the queue's videos:
     - [Browser.cs](src/Browser/Browser.cs), [WebPage.cs](src/Browser/WebPage.cs), [WebPicture.cs](src/Browser/WebPicture.cs) — starting it, one page of it, and that page's picture as a texture. [Native.cs](src/Browser/Native.cs) lists the calls into the plugin.
@@ -127,6 +127,7 @@ Auto-created on clients the first time the UI settings change or a site is trust
   "opted_out": false,
   "screen_resolution_scale": 1.0,
   "webview_enabled": true,
+  "webview_safe": false,
   "steam_browser": false,
   "webview_crash_count": 0
 }
@@ -138,7 +139,7 @@ Auto-created on clients the first time the UI settings change or a site is trust
 - **`trusted_sites`** — domains the user has switched "Don't ask again" on for in the confirmation dialog.
 - **`opted_out`** — set by "Deny & opt out": no dialog on join and no in-world screens. Opening any page in the overlay clears it.
 - **`screen_resolution_scale`** (0.4–1) — how sharp the picture on the in-world screens is. 1 is 1920×1080.
-- **`webview_enabled`**, **`webview_crash_count`** — the in-game browser and its crash protection. If the game crashes in a session that used the browser, it stays off for the next one; after two crashes in a row it stays off until `/motd webview on`.
+- **`webview_enabled`**, **`webview_safe`**, **`webview_crash_count`** — the in-game browser and its crash protection. See _If the game crashes with the browser_ below.
 - **`steam_browser`** — shows the pages in the browser that is part of Steam instead of WebView2. See _Steam's own browser_ below.
 
 ### Legacy migration
@@ -167,9 +168,10 @@ opens the video that is on, at the second where the others are.
 ### Steam's own browser
 
 Steam brings a browser along on every system. The mod can show its pages and
-videos in that one as well, for players on Linux and macOS and for anyone
-without WebView2. It stays off until somebody asks for it, with **Try it** in the
-window that says there is no browser, or with `/motd webview steam`.
+videos in that one as well: for players on Linux and macOS, for anyone without
+WebView2, and for those whose game crashes with it, as nothing of Steam's browser
+runs inside the game. It stays off until somebody asks for it, with **Try it** in
+the window that says there is no browser, or with `/motd webview steam`.
 
 **So far it has only been tried on Windows.** If you play on Linux or a Mac, please
 say whether you get a picture, sound and the keyboard.
@@ -180,6 +182,19 @@ be mixed in one match. The differences:
 - It needs more of the processor. Steam hands every picture over in memory, where WebView2's stay on the graphics card.
 - It takes no extensions, so there is no uBlock. The mod still skips YouTube's ads by itself.
 - What a page shows from another site inside itself can't be reached. The volume and mute of the overlay have no effect on its sound.
+
+### If the game crashes with the browser
+
+The next start looks at when and where that was:
+
+- **Right after a page had opened, or in the browser's part of the game:** the browser goes into safe mode. It then has only WebView2 itself in the game and nothing else, at the cost of choppier video, about 14 pictures a second. If that crashes too, the browser is turned off.
+- **Any other crash** may have nothing to do with the browser. It stays off for one session, and is turned off after two crashes in a row.
+
+The chat says so when it happens. The way out of safe mode is in the settings of the
+browser, and `/motd webview` has all the switches. For a crash report, the log
+(`Puck.log`) of the **next** start is the one to look at: it names the module that
+crashed, the graphics card, the WebView2 version, and what other programs have put
+into the game.
 
 ## Using it (client)
 
@@ -198,7 +213,7 @@ the MOTD off until you open it yourself.
 - `/fskip` or `/forceskip` — admins: skip the item that is playing.
 - `/mode cinema` — change to the cinema, `/mode public` — back to hockey. Moderators change at once, for everyone else it starts a vote. With no arg, lists the server's game modes.
 - `/sit` — in the cinema: take the nearest free seat.
-- `/motd webview on|off|steam` — turn the in-game browser on or off, or use the one that is part of Steam. Off, pages open in the Steam overlay. With no arg, says which it is.
+- `/motd webview on|off|safe|fast|steam` — turn the in-game browser on or off, turn its safe mode on or off, or use the one that is part of Steam. Off, pages open in the Steam overlay. With no arg, says which it is.
 
 ## Shared queue
 

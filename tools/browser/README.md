@@ -18,7 +18,8 @@ Microsoft's WebView2 SDK (1 MB of it ends up in the DLL) is fetched the first ti
 - **A thread of its own.** WebView2 wants a thread with a message loop. The game's thread only leaves orders for it and collects what has come, so nothing the browser does holds up a frame. Opening a page takes the game 0.05 ms.
 - **Pictures** (`Picture.cpp`). The page isn't in a window. WebView2 draws it into a visual of `Windows.UI.Composition`, and Windows' own screen capture delivers each new picture as a texture. It is copied on the graphics card into one of five textures that the game's device can read as well. The game draws the newest finished one into a texture that stays the same.
 - **Through memory** when the game doesn't draw with Direct3D 11. Under Direct3D 12 that costs it about 2 ms per picture.
-- **The slow road** where Windows captures nothing: the browser is asked for one JPEG after the other, 15 to 20 a second. `MOTD_PICTURES=slow` in the environment always takes it.
+- **The slow road** where Windows captures nothing: the browser is asked for one JPEG after the other, 15 to 20 a second.
+- **Safe mode** (`Motd_Safe`) for a PC where the game has crashed with all this. Nothing but WebView2 itself is in the game then: no visuals, no capture, no graphics device, no shared textures. The pictures take the slow road. [WebViewGate.cs](../../src/WebViewGate.cs) decides about it, and `MOTD_PICTURES=slow` in the environment forces it.
 - **Mouse and keyboard** go in as Chrome's developer tools would do it. WebView2's own way makes the browser take the keyboard away from the game at every click.
 - **Messages** come back as text, `<word>:<rest>`: `ready`, `start`, `loaded`, `broken`, `url`, `title`, `history`, `js` (what a page's script says), `cursor`, `crashed`, `lost` (the browser has ended and is started again), `failed`.
 - **Made-up addresses.** `Motd_Serve` answers for a page that isn't on the internet. The mod's stage is one: YouTube's and Twitch's players want to be on a page with a proper `https` address.
@@ -37,6 +38,7 @@ bench.exe --dll %CD%\dll\MotdWeb.dll --profile %TEMP%\bench --url https://www.yo
 |---|---|
 | `--size 1920x1080`, `--scale 1.5` | the picture, and how many of its pixels go into one of the page's |
 | `--bytes` | the way through memory |
+| `--safe` | safe mode |
 | `--input` | clicks, types, scrolls and drags on `page.html`, and says what arrived |
 | `--kill` | ends the browser in the middle, and says how long it takes to come back |
 | `--kill-until 1500` | ends every browser that starts in the first 1.5 seconds; the page has to come all the same |

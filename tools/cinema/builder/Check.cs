@@ -4,7 +4,8 @@ using WebsiteMOTD;
 
 /// <summary>
 /// Looks around from everywhere a player or a spectator can be, and says what is wrong: something of one room that
-/// stands in another, surfaces seen from behind (the game doesn't draw those, so one would see through them), and holes.
+/// stands in another, surfaces seen from behind (the game doesn't draw those, so one would see through them), holes, and
+/// two surfaces in one plane (of those the game shows now the one and now the other).
 /// </summary>
 static class Check
 {
@@ -50,22 +51,33 @@ static class Check
         behind = true; return hit;
     }
 
+    /// <summary>Another surface in the very same place that faces the same way, or -1: whoever comes back from just behind meets it first.</summary>
+    static int Twin(Rays rays, int hit, Vector3 at, Vector3 d, Vector3 normal, List<Vector3> a, List<Vector3> b, List<Vector3> c)
+    {
+        float behind = 0.0004f / MathF.Max(0.1f, -Vector3.Dot(normal, d)), to = 2f * behind; int other = rays.Hit(at + d * behind, -d, ref to, out _, out _); if (other < 0 || other == hit) return -1;
+        return Vector3.Dot(Vector3.Normalize(Vector3.Cross(b[other] - a[other], c[other] - a[other])), normal) > 0.9995f && MathF.Abs(Vector3.Dot(a[other] - a[hit], normal)) < 0.0002f ? other : -1;
+    }
+
     public static int Run(Model model, bool open, int eyes)
     {
         var parts = model.Parts.Values.Where(p => p.Mat is not (Mat.Glass or Mat.Letters or Mat.Neon or Mat.Halo or Mat.Proxy) && !(open && p.Own != null)).ToArray();
         var a = new List<Vector3>(); var b = new List<Vector3>(); var c = new List<Vector3>(); var of = new List<int>(); var made = new List<int>();
         for (int k = 0; k < parts.Length; k++) for (int i = 0; i < parts[k].Indices.Count; i += 3) { a.Add(parts[k].Vertices[parts[k].Indices[i]].P); b.Add(parts[k].Vertices[parts[k].Indices[i + 1]].P); c.Add(parts[k].Vertices[parts[k].Indices[i + 2]].P); of.Add(k); made.Add(parts[k].Made[i / 3]); }
         string Line(int hit) => (made[hit] < 0 ? "?" : model.Lines[made[hit]]) + " " + parts[of[hit]].Name;
-        var rays = new Rays(a.ToArray(), b.ToArray(), c.ToArray()); var solids = CinemaPlan.Solids().Where(s => s.Kind != CinemaPlan.Kind.Floor && s.Yaw == 0f).ToArray();
+        var first = new int[parts.Length]; for (int k = 1; k < parts.Length; k++) first[k] = first[k - 1] + parts[k - 1].Indices.Count / 3;
+        var rays = new Rays(a.ToArray(), b.ToArray(), c.ToArray()); var solids = CinemaPlan.Solids().Where(s => s.Kind is CinemaPlan.Kind.Wall or CinemaPlan.Kind.Furniture && s.Yaw == 0f).ToArray();
+        // Of two that look the same nobody sees which one it is
+        bool Alike(int one, int two) { var p = parts[of[one]]; var q = parts[of[two]]; return p.Mat == q.Mat && p.Mat is not (Mat.Print or Mat.Label) && Vector4.Distance(p.Vertices[p.Indices[3 * (one - first[of[one]])]].Tint, q.Vertices[q.Indices[3 * (two - first[of[two]])]].Tint) < 0.05f; }
         bool Solid(Vector3 p) => solids.Any(s => MathF.Abs(p.X - s.X) < s.SizeX / 2f + 0.25f && MathF.Abs(p.Y - s.Y) < s.SizeY / 2f + 0.05f && MathF.Abs(p.Z - s.Z) < s.SizeZ / 2f + 0.25f);
         var found = new ConcurrentDictionary<(string what, string part, int x, int y, int z, int facing), (int times, Vector3 from, Vector3 at)>(); int looks = 0;
         Parallel.For(0, eyes, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(4, Environment.ProcessorCount - 4) }, n =>
         {
             float R(int k) => Model.Random(n * 7 + 1, k);
-            float z = -47.1f + R(1) * (44.8f + 47.1f), half = z < CinemaPlan.Facade ? CinemaPlan.StreetSide - 0.1f : z < CinemaPlan.Doors ? CinemaPlan.RecessHalf - 0.1f : z < CinemaPlan.LobbyTo ? CinemaPlan.LobbyHalf - 0.2f : z < 0f ? CinemaPlan.AisleX + CinemaPlan.PassHalf - 0.1f : CinemaPlan.ArchAt(z).Half - 0.3f;
-            float x = (2f * R(2) - 1f) * half; float floor = CinemaPlan.Floor(x, z);
+            // Every sixth looks around upstairs: on the stairs, in the lounge and on the balcony
+            bool above = n % 6 == 5; float z = above ? CinemaPlan.LobbyTo + R(1) * (CinemaPlan.BalconyEdge + 0.4f - CinemaPlan.LobbyTo) : -47.1f + R(1) * (44.8f + 47.1f), half = z < CinemaPlan.Facade ? CinemaPlan.StreetSide - 0.1f : z < CinemaPlan.Doors ? CinemaPlan.RecessHalf - 0.1f : z < CinemaPlan.LobbyTo ? CinemaPlan.LobbyHalf - 0.2f : z < 0f ? CinemaPlan.AisleX + CinemaPlan.PassHalf - 0.1f : CinemaPlan.ArchAt(z).Half - 0.3f;
+            float x = (2f * R(2) - 1f) * half; if (above && z < 0f) x = CinemaPlan.WellLeft + R(2) * (CinemaPlan.WellRight - CinemaPlan.WellLeft); float floor = CinemaPlan.Floor(x, above ? CinemaPlan.Upstairs : CinemaPlan.Deck, z);
             // Mostly at the height of eyes, now and then as high as a spectator gets
-            float room = z < CinemaPlan.Facade ? 10f : z < CinemaPlan.Doors ? 4f : z < CinemaPlan.LobbyTo ? 8f : z < 0f ? 3f : 20f;
+            float room = z < CinemaPlan.Facade ? 10f : z < CinemaPlan.Doors ? 4f : z < CinemaPlan.LobbyTo ? 8f : z < 0f ? above ? 8f : 3f : above ? 6f : 20f;
             float y = floor + (n % 2 == 0 ? 0.3f + R(3) * (room - 0.3f) : 1f + R(3) * 1.4f); var eye = new Vector3(x, y, z);
             if (Solid(eye) || !CinemaPlan.IsRoom(x, y, z)) return;
             // Not where it touches something, and not inside of things
@@ -91,8 +103,9 @@ static class Check
                 else
                 {
                     var part = parts[of[hit]]; name = Line(hit); normal = Vector3.Normalize(Vector3.Cross(b[hit] - a[hit], c[hit] - a[hit]));
-                    var here = CinemaPlan.RoomAt(at.Z + 0.4f); var there = CinemaPlan.RoomAt(at.Z - 0.4f); string room1 = part.Zone.ToString();
-                    if (back) what = "from behind"; else if (here.ToString() != room1 && there.ToString() != room1) what = "in another room"; else continue;
+                    var near = at - d * 0.02f;     // on this side of a wall, not in the middle of it
+                    var here = CinemaPlan.RoomAt(near.X, near.Y, near.Z + 0.4f); var there = CinemaPlan.RoomAt(near.X, near.Y, near.Z - 0.4f); string room1 = part.Zone.ToString();
+                    if (back) what = "from behind"; else if (here.ToString() != room1 && there.ToString() != room1) what = "in another room"; else if (Twin(rays, hit, at, d, normal, a, b, c) is int twin && twin >= 0 && !Alike(hit, twin)) { what = "two in one plane"; var both = new[] { name, Line(twin) }; Array.Sort(both, StringComparer.Ordinal); name = both[0] + " and " + both[1]; } else continue;
                 }
                 var key = (what, name, (int)MathF.Round(at.X / 1.5f), (int)MathF.Round(at.Y / 1.5f), (int)MathF.Round(at.Z / 1.5f), (int)MathF.Round(normal.X * 2f) * 25 + (int)MathF.Round(normal.Y * 2f) * 5 + (int)MathF.Round(normal.Z * 2f));
                 found.AddOrUpdate(key, (1, eye, at), (_, was) => (was.times + 1, Vector3.Distance(was.from, was.at) < Vector3.Distance(eye, at) ? was.from : eye, Vector3.Distance(was.from, was.at) < Vector3.Distance(eye, at) ? was.at : at));

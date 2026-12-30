@@ -22,7 +22,8 @@ sealed partial class Art
     /// <summary>Posters on their own, to look at.</summary>
     public static void Look(string folder, string[] names)
     {
-        Directory.CreateDirectory(folder); Parallel.ForEach(names.Length > 0 ? names : [.. Paintings.Keys], name => { using var s = SKSurface.Create(new SKImageInfo(1008, 1494)); Paintings[name](s.Canvas, 1008, 1494); using var i = s.Snapshot(); using var data = i.Encode(SKEncodedImageFormat.Png, 100); using var f = File.Create(Path.Combine(folder, name.Replace(' ', '-') + ".png")); data.SaveTo(f); });
+        var others = new Dictionary<string, (int w, int h, Action<SKCanvas, float, float> draw)>(); foreach (var some in new Action<Action<string, int, int, Action<SKCanvas, float, float>>>[] { Labels, Boards, Street, TellerBoards, Teller, Foosball, PhotoBooth }) some((name, w, h, draw) => others[name] = (w, h, draw));
+        Directory.CreateDirectory(folder); Parallel.ForEach(names.Length > 0 ? names : [.. Paintings.Keys], name => { var (w, h, draw) = others.TryGetValue(name, out var other) ? other : (1008, 1494, Paintings[name]); using var s = SKSurface.Create(new SKImageInfo(w, h)); draw(s.Canvas, w, h); using var i = s.Snapshot(); using var data = i.Encode(SKEncodedImageFormat.Png, 100); using var f = File.Create(Path.Combine(folder, name.Replace(' ', '-') + ".png")); data.SaveTo(f); });
     }
 
     // ---- 1 ----

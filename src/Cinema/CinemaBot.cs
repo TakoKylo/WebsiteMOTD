@@ -5,8 +5,8 @@ using UnityEngine;
 namespace WebsiteMOTD
 {
     /// <summary>
-    /// What a bot does in the cinema: goes in, through the lobby and down the aisle, and takes a seat. Most get
-    /// something at the snack bar on the way, and have eaten it before the film is over.
+    /// What a bot does in the cinema: goes in, through the lobby and down the aisle, or up the stairs to the balcony,
+    /// and takes a seat. Most get something at the snack bar on the way, and have eaten it before the film is over.
     /// </summary>
     internal sealed class CinemaBot
     {
@@ -118,14 +118,16 @@ namespace WebsiteMOTD
             closest = float.MaxValue;
             lastProgress = Time.time;
             isAtBar = false;
-            var free = Enumerable.Range(0, CinemaPlan.Seats.Length).Where(i => !mode.IsTaken(i)).ToList();
+            // Nobody comes back from the hall to go upstairs, or down again.
+            bool up = here.IsStairwell() || here.IsUpstairs(), anywhere = !up && here.z < CinemaPlan.LobbyTo;
+            var free = Enumerable.Range(0, CinemaPlan.Seats.Length).Where(i => !mode.IsTaken(i) && (anywhere || CinemaPlan.IsBalcony(CinemaPlan.Seats[i].Row) == up)).ToList();
             seat = free.Count == 0 ? -1 : free[Random.Range(0, free.Count)];
             path.Clear();
             if (seat < 0) return;
             if (wants >= 0 && here.z < CinemaPlan.BarFront - 1.5f)
             {
                 // Along the counter, and between the sofa and a column to it
-                float side = CinemaPlan.Seats[seat].X < 0f ? -1f : 1f, at = side * (0.6f + 0.8f * Random.Range(0, 4));
+                float side = CinemaPlan.Seats[seat].X < 0f || CinemaPlan.IsBalcony(CinemaPlan.Seats[seat].Row) ? -1f : 1f, at = side * (0.6f + 0.8f * Random.Range(0, 4));
                 var bar = new Vector3(at, 0f, CinemaPlan.BarFront - 0.95f);
                 foreach (var stop in new[] { new Vector2(3.65f, CinemaPlan.Facade + 0.6f), new Vector2(3.65f, CinemaPlan.LobbyFrom + 1.2f), new Vector2(3.4f, CinemaPlan.SofaZ + 3f) })
                     if (stop.y > here.z + 0.5f) path.Add(new Vector3(side * stop.x, 0f, stop.y));
@@ -143,19 +145,33 @@ namespace WebsiteMOTD
         /// <summary>The way from anywhere in the building to a seat, as places to walk through.</summary>
         internal static IEnumerable<Vector3> Way(Vector3 from, CinemaPlan.Seat to)
         {
-            int row = CinemaPlan.RowAt(from.z);
-            bool betweenSeats = row >= 0 && Mathf.Abs(Mathf.Abs(from.x) - CinemaPlan.AisleX) > CinemaPlan.AisleHalf;
+            int row = from.Row();
+            bool betweenSeats = row >= 0 && Mathf.Abs(Mathf.Abs(from.x) - CinemaPlan.AisleX) > CinemaPlan.AisleHalf, upstairs = CinemaPlan.IsBalcony(to.Row);
             float walkway = CinemaPlan.WalkwayZ(to.Row);
             // Down the aisle on the seat's side, or once among the seats the closer one: a row goes all the way across.
-            float side = (row >= 0 ? from.x : to.X) < 0f ? -1f : 1f, aisle = side * CinemaPlan.AisleX;
-            if (from.z < CinemaPlan.Terraces)
+            // The way up to the balcony is on the left, and there one comes out in the aisle on that side.
+            float side = (row >= 0 ? from.x : upstairs ? -1f : to.X) < 0f ? -1f : 1f, aisle = side * CinemaPlan.AisleX;
+            if (row < 0)
             {
-                var stops = new[]
+                var stops = new List<Vector2>();
+                bool climbs = from.IsStairwell();
+                if (!climbs)
                 {
-                    new Vector2(side * 3.65f, CinemaPlan.Facade + 0.6f), new Vector2(side * 3.65f, CinemaPlan.LobbyFrom + 1.2f),
-                    new Vector2(aisle, CinemaPlan.LobbyTo - 5f), new Vector2(aisle, CinemaPlan.Terraces),
-                };
-                foreach (var stop in stops) if (stop.y > from.z + 0.5f) yield return new Vector3(stop.x, 0f, stop.y);
+                    stops.Add(new Vector2(side * 3.65f, CinemaPlan.Facade + 0.6f));
+                    stops.Add(new Vector2(side * 3.65f, CinemaPlan.LobbyFrom + 1.2f));
+                    stops.Add(new Vector2(aisle, CinemaPlan.LobbyTo - 5f));
+                    stops.Add(upstairs ? new Vector2(CinemaPlan.StairMiddle, CinemaPlan.StairFrom - 1.2f) : new Vector2(aisle, CinemaPlan.Terraces));
+                    stops.RemoveAll(stop => stop.y <= from.z + 0.5f);
+                }
+                if (upstairs && from.z < 0f)
+                {
+                    const float landing = (CinemaPlan.LandingFrom + CinemaPlan.WellTo) / 2f;
+                    if (from.x < CinemaPlan.SecondFrom || !climbs) stops.Add(new Vector2(CinemaPlan.StairMiddle, landing));
+                    if (from.x < CinemaPlan.SecondTo || !climbs) stops.Add(new Vector2(CinemaPlan.SecondTo + 0.6f, landing));
+                    stops.Add(new Vector2(CinemaPlan.BalconyDoorX, landing));
+                    stops.Add(new Vector2(CinemaPlan.BalconyDoorX, 0.8f));
+                }
+                foreach (var stop in stops) yield return new Vector3(stop.x, 0f, stop.y);
             }
             else if (betweenSeats && row != to.Row) yield return new Vector3(aisle, 0f, CinemaPlan.WalkwayZ(row));
             if (!betweenSeats || row != to.Row) yield return new Vector3(aisle, 0f, walkway);

@@ -3,8 +3,8 @@
 What the three bundles in `assets/cinema` are made with: `palace.bundle` (the model and its light), `prints.bundle` (posters and big signs) and `pictures.bundle` (all other textures, and the sounds). The mod only loads those files, so none of this is needed to build the mod.
 
 1. `builder` (C#, no game needed) writes to `out`:
-   - **The model.** The street (`Street.cs`) with its shops (`Shops.cs`, `Diner.cs`), the lobby (`Lobby.cs`) with the snack bar (`Counter.cs`, `Bar.cs`) and the arcade (`Games.cs`), and the hall (`Hall.cs`). What people carry, throw or play with is in `Snacks.cs` and `LooseThings.cs`.
-   - **What is printed.** Posters (`Posters.cs`, `Posters2.cs`, `Posters3.cs`), signs (`Art.cs`), labels and other small prints (`Labels.cs`), and the slides on the big screen (`Slides.cs`).
+   - **The model.** The street (`Street.cs`) with its shops (`Shops.cs`, `Diner.cs`), the lobby (`Lobby.cs`) with the snack bar (`Counter.cs`, `Bar.cs`), the arcade (`Games.cs`), the foosball table (`Foosball.cs`), the photo booth (`Booth.cs`) and the fortune teller (`Teller.cs`), the stairs, the lounge and the balcony (`Upstairs.cs`), and the hall (`Hall.cs`). What people carry, throw or play with is in `Snacks.cs` and `LooseThings.cs`, and what they put on in the photo booth in `Dressing.cs`.
+   - **What is printed.** Posters (`Posters.cs`, `Posters2.cs`, `Posters3.cs`), signs (`Art.cs`), labels and other small prints (`Labels.cs`), the slides on the big screen (`Slides.cs`), and what the photo booth puts around people (`Backdrops.cs`).
    - **The textures** (`Textures.cs`).
    - **The light of all the lamps:** on the walls (`Baker.cs`), and in the air for whoever walks through it (`Air.cs`).
 2. `sounds` (Node and ffmpeg) cuts the sounds out of recordings and writes them to `sounds/out`.
@@ -45,7 +45,7 @@ The materials and recordings are too big for the repo.
 | [205817](https://freesound.org/s/205817/) | footsteps pavement street | Yuval | steps in the street |
 | [209578](https://freesound.org/s/209578/) | Cash Register Purchase | Zott820 | the till |
 | [202531](https://freesound.org/s/202531/) | cash drawer and receipt | kalisemorrison | the till |
-| [264169](https://freesound.org/s/264169/) | shake popcorn bag1 | Reitanna | popcorn being filled, tubs that land |
+| [264169](https://freesound.org/s/264169/) | shake popcorn bag1 | Reitanna | popcorn being filled, tubs that land, clothes in the photo booth |
 | [264168](https://freesound.org/s/264168/) | shake popcorn bag2 | Reitanna | popcorn being filled |
 | [40953](https://freesound.org/s/40953/) | paper bag movement | hopflog | things handed over |
 | [95741](https://freesound.org/s/95741/) | soda in ice | makemebad | drinks being poured |
@@ -69,8 +69,18 @@ The materials and recordings are too big for the repo.
 | [118604](https://freesound.org/s/118604/) | air hockey smack | krb21 | air hockey |
 | [655943](https://freesound.org/s/655943/) | Air Hockey FX | Santi171 | air hockey |
 | [877550](https://freesound.org/s/877550/) | AirHockey | jinkybat | air hockey |
+| [369173](https://freesound.org/s/369173/) | Foosball sounds | kalindo | foosball |
+| [531844](https://freesound.org/s/531844/) | Fooseball (Stereo Recording) | petebuchwald | foosball |
+| [233290](https://freesound.org/s/233290/) | futbolin_coinandballs.wav | ToniTobe | foosball |
+| [153281](https://freesound.org/s/153281/) | Table football scoreboard | gerardcatala | the beads that count the goals |
+| [845095](https://freesound.org/s/845095/) | Call bell | tdogproductionz | the bell after a foosball match |
+| [676387](https://freesound.org/s/676387/) | Polaroid Camera Shutter | StevenMyat_ | photo booth |
+| [595044](https://freesound.org/s/595044/) | vintage camera flash bulb pops sound design.wav | adilbek_sounds | photo booth |
+| [616967](https://freesound.org/s/616967/) | 210506 Polaroid camera click whirr.wav | TRP | photo booth |
+| [19244](https://freesound.org/s/19244/) | cardDrop2.wav | deathpie | the strip that falls into the slot |
+| [509111](https://freesound.org/s/509111/) | Old curtains being moved on metal curtain rail - three short movements | wlabarron | the photo booth's curtain |
 
-The hum of the arcade, the air of the hall and popcorn falling on the floor aren't recordings: `make.mjs` works them out. What the arcade games sound like is made while they are played, by [Chip.cs](../../src/Cinema/Arcade/Chip.cs).
+The hum of the arcade, the air of the hall, popcorn falling on the floor, the photo booth's beeps and all of the fortune teller aren't recordings: `make.mjs` works them out. What the arcade games sound like is made while they are played, by [Chip.cs](../../src/Cinema/Arcade/Chip.cs).
 
 ## Making it
 
@@ -98,16 +108,19 @@ dotnet run -c Release -- check open                        # the same without do
 dotnet run -c Release -- check views ../shots.txt          # pictures into out/check: holes are green, what faces away is magenta
 dotnet run -c Release -- count                             # which methods make how many triangles
 dotnet run -c Release -- slides                            # the slides into out/sheets
+dotnet run -c Release -- scenes                            # what the photo booth puts around people, with somebody in it
+dotnet run -c Release -- things "wear 1" strip             # things that are loose, on their own, into out/sheets
+dotnet run -c Release -- posters "foos side"               # a poster or any other print on its own, into out/posters
 ../posters.sh posters.png 3 640 overtime save-me           # some posters side by side; ../layers.sh does it with the pictures in characters
 ```
 
-Run `check` after every change of the model. The game doesn't draw a surface from behind, so a panel that faces the wrong way is a hole, and `check` lists where it is and which line of the code made it. A few single rays through cracks, the backdrop at the ends of the street and the houses above the lobby's roof are always on the list.
+Run `check` after every change of the model. The game doesn't draw a surface from behind, so a panel that faces the wrong way is a hole, and `check` lists where it is and which line of the code made it. It also lists where two surfaces that look different lie in one plane: they flicker in the game, and a millimetre between them is enough. A few single rays through cracks, the backdrop at the ends of the street and the houses above the lobby's roof are always on the list.
 
 ## New pictures of characters
 
 `studio` is the code that took the pictures in `characters`. It takes the characters out of the game's own prefabs, dresses, poses and lights them, and saves them cut out. Beside each picture is the camera it was taken with (`.cam`), so that what is painted around the characters stands on the same ice.
 
-It runs inside the game: `Studio.cs` in a practice match, `Things.cs`, which photographs the snacks, in the cinema. It needs something that loads a DLL into the running game and calls a method in it, for example `Studio.Shoot("Overtime")`. That isn't part of this repo.
+It runs inside the game: `Studio.cs` in a practice match, `Things.cs`, which photographs the snacks, in the cinema. `Strips.cs` has the photo booth itself make the strips that hang beside it from the start. It needs something that loads a DLL into the running game and calls a method in it, for example `Studio.Shoot("Overtime")`. That isn't part of this repo.
 
 ## Fonts
 

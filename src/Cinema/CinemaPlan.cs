@@ -66,10 +66,66 @@ namespace WebsiteMOTD
         public const float ClawFront = LobbyHalf - 1.5f, ClawBack = LobbyHalf - 0.2f, ClawFrom = -19f, ClawTo = -17.6f, ClawFloor = Deck + 0.8f, ClawGlass = 0.98f;
         public const float ClawHoleX = ClawFront + 0.24f, ClawHoleZ = ClawTo - 0.24f, ClawHoleHalf = 0.17f;
 
+        // And on the left. Foosball: the middle of the table, its long side along z, half the pitch, how high that lies, half a
+        // goal. The rods run across it: how high over the pitch, and how long the men are from there down.
+        public const float FoosX = -14.35f, FoosZ = -21.15f, FoosHalfLong = 0.75f, FoosHalfWide = 0.43f, FoosTop = Deck + 0.78f, FoosGoal = 0.13f;
+        public const float FoosBall = 0.022f, FoosRodUp = 0.108f, FoosLeg = 0.1f, FoosRim = 0.055f, FoosWall = 0.152f;
+        /// <summary>Where one stands at it: from its middle, and how far apart two on a side are. And the bars with the beads that count, on both long rims.</summary>
+        public const float FoosStand = 1.22f, FoosApart = 0.46f, FoosEnd = 0.11f, FoosBar = 0.25f, FoosBarUp = FoosWall + 0.024f, FoosBead = 0.0105f;
+        /// <summary>The photo booth stands at the wall. Two can sit in it, side by side, and look at the glass, towards the hall: the middle of it, where they sit, and how far from the middle.</summary>
+        public const float BoothFrom = -13.4f, BoothTo = -10.4f, BoothFront = -LobbyHalf + 2f, BoothHeight = 2.35f, BoothX = -LobbyHalf + 1f, BoothSeatZ = -12.7f, BoothApart = 0.43f;
+        /// <summary>The glass: where it is, how high over the floor its middle, its size. And the way in, from where to where.</summary>
+        public const float BoothGlassZ = -10.86f, BoothGlassUp = 1.42f, BoothGlassWide = 1.04f, BoothGlassHigh = 0.65f, BoothInFrom = BoothFrom + 0.2f, BoothInTo = -11.5f, BoothOut = BoothFront + 0.6f;
+        /// <summary>The slot in its front where the strip comes out: along the wall, and how high.</summary>
+        public const float BoothSlotZ = (BoothInTo + (BoothFrom + BoothTo) / 2f + 0.71f) / 2f, BoothSlotUp = 1.12f;
+        /// <summary>Beside it, on the wall, hang the last photos: the middle of the first one, how far it is to the next one and to the row below, their size.</summary>
+        public const int PhotosAcross = 6, PhotosDown = 2;
+        public const float PhotoZ = -9.65f, PhotoUp = 2.55f, PhotoStep = 0.3f, PhotoDrop = 0.77f, PhotoWide = 0.23f, PhotoHigh = 0.69f;
+        /// <summary>None of them hangs quite straight. In degrees, its top to the right.</summary>
+        public static float PhotoTurn(int number) => ((number * 5 + 2) % 7 - 3) * 0.55f;
+        /// <summary>The fortune teller, in the corner beside the entrance. Over the floor: the ledge with the button, the cloth inside, and how far up the glass goes.</summary>
+        public const float TellerZ = -28.2f, TellerHalf = 0.58f, TellerFront = -LobbyHalf + 1.02f, TellerHeight = 2.62f, TellerLedge = 0.94f, TellerCloth = 0.985f, TellerGlass = 2.12f;
+        /// <summary>The ball: how far behind the glass, how high, how big. Where a card comes out, to the right of the middle. And the eye on the roof.</summary>
+        public const float TellerBallBack = 0.27f, TellerBallUp = 1.165f, TellerBall = 0.115f, TellerSlot = 0.3f, TellerSlotUp = 0.963f, TellerEyeUp = 2.725f, TellerEyeBack = 0.1f;
+        /// <summary>What it tells is on a card, so wide and so high.</summary>
+        public const float FortuneWide = 0.15f, FortuneHigh = 0.24f;
+        /// <summary>And there are so many pictures for them.</summary>
+        public const int Tarots = 8;
+
         // ---- the ways into the hall ----
 
         public const float AisleX = 7f, AisleHalf = 1.6f;
         public const float PassHalf = 2.1f, PassDoorHalf = 1.7f, PassDoorHeight = 3f, PassHeight = 3.7f;
+
+        // ---- the way up to the balcony ----
+
+        /// <summary>The balcony hangs over the last rows. Its own last row and the way behind it are this high up, its front row a little less.</summary>
+        public const float BalconyEdge = 6.2f, BalconyUnder = Deck + 4.3f, BalconyRail = BalconyUnder + 1.7f;
+        public const float Upstairs = BalconyUnder + 0.92f, BalconyFront = BalconyUnder + 0.42f;
+        /// <summary>Where its two rows begin, and how close to the walls at its ends one gets.</summary>
+        public const float BalconyBackZ = 1.4f, BalconyFrontZ = 3.72f, BalconyHalf = 19.1f;
+        /// <summary>In its aisles steps go down to the front row.</summary>
+        public const float BalconyStepsFrom = 2.95f, BalconyStepIn = 0.385f, BalconyStepsHalf = AisleHalf;
+
+        /// <summary>
+        /// The stairs are behind the lobby's back wall, on the left. The first flight goes ahead, to a landing at the
+        /// wall of the hall, the second one to the right along that wall. Up there is a lounge, over the way into the
+        /// hall and beside the stairs, with a window onto the lobby. From it one gets onto the balcony.
+        /// </summary>
+        public const int FirstSteps = 20, SecondSteps = 11;
+        public const float StepIn = 0.335f, StepUp = (Upstairs - Deck) / (FirstSteps + SecondSteps);
+        /// <summary>The first steps stand out into the lobby.</summary>
+        public const float StairLeft = -16.24f, StairRight = -13.24f, StairFrom = -8.8f, StairMiddle = (StairLeft + StairRight) / 2f, StairSide = 0.26f;
+        public const float LandingFrom = StairFrom + FirstSteps * StepIn, LandingY = Deck + FirstSteps * StepUp;
+        public const float SecondFrom = -13.1f, SecondTo = SecondFrom + SecondSteps * StepIn;
+        /// <summary>The walls around it all: left and right, towards the lobby and towards the hall. And the ceiling.</summary>
+        public const float WellLeft = -16.3f, WellRight = -AisleX + PassHalf, WellFrom = LobbyTo + 0.4f, WellTo = -0.4f, WellTop = Deck + 8.3f;
+        public const float StairDoorHeight = 3.9f;
+        /// <summary>The window onto the lobby, and the door to the balcony.</summary>
+        public const float WindowFrom = -8.6f, WindowTo = -5.4f, WindowSill = Upstairs + 0.86f, WindowTop = Upstairs + 2.55f;
+        public const float BalconyDoorX = -AisleX, BalconyDoorHalf = 1.1f, BalconyDoorHeight = 2.55f;
+        /// <summary>Between the lobby and the balcony, whoever is higher than this is upstairs.</summary>
+        private const float Above = Deck + 4f;
 
         // ---- hall ----
 
@@ -109,18 +165,30 @@ namespace WebsiteMOTD
         /// <summary>Up to here the walls are straight up.</summary>
         public const float ArchSpring = 7.4f;
 
-        public const float BalconyEdge = 6.2f, BalconyUnder = Deck + 4.3f, BalconyRail = BalconyUnder + 1.7f;
         public const float ProjectorY = 14.3f, ProjectorZ = 0.7f;
 
-        public static float RowZ(int row) => Terraces + row * RowPitch;
-        public static float RowY(int row) => Deck - row * RowDrop;
+        /// <summary>The balcony's rows count on from those below: first its front row.</summary>
+        public const int BalconyRows = 2;
+        public static bool IsBalcony(int row) => row >= Rows;
+        public static float RowZ(int row) => row < Rows ? Terraces + row * RowPitch : row == Rows ? BalconyFrontZ : BalconyBackZ;
+        public static float RowY(int row) => row < Rows ? Deck - row * RowDrop : row == Rows ? BalconyFront : Upstairs;
         /// <summary>The middle of the way along a row, between its cushions and the backs of the next one.</summary>
         public static float WalkwayZ(int row) => RowZ(row) + 1.75f;
         public static float RampY(float z) => Math.Max(Front, Math.Min(Deck, Deck - (z - RampFrom) * RowDrop / RowPitch));
         public static float RampTo => RampFrom + Deck / RowDrop * RowPitch;
 
         /// <summary>The row whose seats one gets to from here, or -1 where there are none.</summary>
-        public static int RowAt(float z) => z < Terraces || z > FrontRowEnd + 1f ? -1 : Math.Min(Rows - 1, (int)((z - Terraces) / RowPitch));
+        public static int RowAt(float y, float z)
+        {
+            if (IsUpstairs(y, z)) return z < BalconyBackZ ? -1 : z < BalconyFrontZ ? Rows + 1 : Rows;
+            return z < Terraces || z > FrontRowEnd + 1f ? -1 : Math.Min(Rows - 1, (int)((z - Terraces) / RowPitch));
+        }
+
+        /// <summary>On the balcony, or in the lounge over the way into the hall. The stairs have nothing under them that this could be mixed up with.</summary>
+        public static bool IsUpstairs(float y, float z) => y > Above && z > LobbyTo && z < BalconyEdge + 0.4f;
+
+        /// <summary>Behind the lobby's back wall: on the stairs, on their landing or in the lounge.</summary>
+        public static bool IsStairwell(float x, float y, float z) => z >= LobbyTo && z < 0f && x < WellRight + 0.2f && (x < -AisleX - PassHalf || y > Above);
 
         public static Arch ArchAt(float z)
         {
@@ -129,10 +197,29 @@ namespace WebsiteMOTD
         }
 
         /// <summary>Seats to one side of a row, from the aisle to the wall.</summary>
-        public static int SeatsAside(int row) => (int)((ArchAt(RowZ(row) + 0.1f).Half - 0.25f - SideFrom - 0.1f) / SeatPitch);
+        public static int SeatsAside(int row) => IsBalcony(row) ? SeatsAside(0) : (int)((ArchAt(RowZ(row) + 0.1f).Half - 0.25f - SideFrom - 0.1f) / SeatPitch);
 
         /// <summary>The floor under a place in the building. For setting things down on it; players go by the colliders.</summary>
-        public static float Floor(float x, float z)
+        public static float Floor(float x, float y, float z)
+        {
+            if (z >= 0f && IsUpstairs(y, z))
+            {
+                if (z >= BalconyFrontZ) return BalconyFront;
+                if (z < BalconyStepsFrom || Math.Abs(Math.Abs(x) - AisleX) > BalconyStepsHalf) return Upstairs;
+                return Upstairs - (Upstairs - BalconyFront) / 3f * (1 + (int)((z - BalconyStepsFrom) / BalconyStepIn));
+            }
+            return IsStairwell(x, y, z) || z >= StairFrom && z < LobbyTo && x > StairLeft && x < StairRight ? StairY(x, z) : Floor(x, z);
+        }
+
+        /// <summary>The stairs, their landing and the lounge.</summary>
+        private static float StairY(float x, float z)
+        {
+            if (x < SecondFrom) return z < LandingFrom ? Deck + StepUp * (1 + (int)((z - StairFrom) / StepIn)) : LandingY;
+            return z < LandingFrom || x >= SecondTo ? Upstairs : LandingY + StepUp * (1 + (int)((x - SecondFrom) / StepIn));
+        }
+
+        /// <summary>The same where there is nothing above or below: the stairs and the balcony are left out.</summary>
+        private static float Floor(float x, float z)
         {
             if (z < Kerb) return Road;
             if (z < Terraces) return Deck;
@@ -145,9 +232,10 @@ namespace WebsiteMOTD
         }
 
         /// <summary>Whether there is carpet on the floor, and not stone or wood.</summary>
-        public static bool IsSoft(float x, float z)
+        public static bool IsSoft(float x, float y, float z)
         {
             float ax = Math.Abs(x), dz = z - SofaZ;
+            if (z > StairFrom && z < LobbyTo && x > StairLeft && x < StairRight) return y > Deck + 0.05f;
             if (z < Facade + 0.7f) return ax < CarpetHalf;
             if (z < LobbyFrom + 0.1f || z > StageFront) return false;
             if (z > LobbyTo) return true;
@@ -166,7 +254,7 @@ namespace WebsiteMOTD
         {
             const float off = CameraOff;
             float x = Math.Abs(px);
-            if (z < StreetBack + off || z > StageEnd - off || y < Floor(px, z) + off) return false;
+            if (z < StreetBack + off || z > StageEnd - off || y < Floor(px, y, z) + off) return false;
             if (z < Facade - off)
             {
                 // Not so high that one looks behind the fronts, and not into the marquee or what stands on it
@@ -181,9 +269,17 @@ namespace WebsiteMOTD
             }
             if (z < LobbyFrom + off) return x > WayInFrom + 0.15f && x < WayInTo - 0.15f && y < Deck + 2.3f;
             if (z < LobbyTo - off) return x < LobbyHalf - off && y < Deck + (x < ColumnX - 0.6f ? 8f : 4.3f);
-            if (z < off) return Math.Abs(x - AisleX) < PassDoorHalf - 0.15f && y < Deck + PassDoorHeight - 0.2f;
-            // The balcony with its seats, and the projectionist's window over it
-            if (z < BalconyEdge + off && y > BalconyUnder - off && y < BalconyUnder + 2.6f) return false;
+            if (z < off)
+            {
+                if (y > Above && IsUpstairsRoom(px, y, z) || px < WellRight && IsStairsRoom(px, y, z)) return true;
+                return Math.Abs(x - AisleX) < PassDoorHalf - 0.15f && y < Deck + PassDoorHeight - 0.2f;
+            }
+            // The balcony: over the backs of its seats and over its rail. And the projectionist's window above it
+            if (z < BalconyEdge + off && y > BalconyUnder - off)
+            {
+                if (y <= Above || x > BalconyHalf - off || z > BalconyEdge - 0.16f - off && y < BalconyRail + off) return false;
+                if (z > BalconyBackZ && Math.Abs(x - AisleX) > AisleHalf - off && y < RowY(RowAt(y, z)) + SeatBack + 0.1f) return false;
+            }
             if (z < 0.4f + off && x < 3.4f + off && y > 12.6f - off && y < 16.1f + off) return false;
             var arch = ArchAt(z + off);
             float half = arch.Half - off;
@@ -192,12 +288,33 @@ namespace WebsiteMOTD
             return across * across + high * high < 1f;
         }
 
+        /// <summary>The lounge, its window and the door to the balcony, for a camera.</summary>
+        private static bool IsUpstairsRoom(float x, float y, float z)
+        {
+            const float off = CameraOff;
+            if (z < WellFrom + off) return x > WindowFrom + 0.2f && x < WindowTo - 0.2f && y > WindowSill + 0.15f && y < WindowTop - 0.15f;
+            if (z > WellTo - off) return Math.Abs(x - BalconyDoorX) < BalconyDoorHalf - 0.3f && y > Upstairs + off && y < Upstairs + BalconyDoorHeight - 0.25f;
+            return x > SecondTo - 0.6f && x < WellRight - off && y > Upstairs + off && y < WellTop - off;
+        }
+
+        /// <summary>The flights of stairs with their landing, and the lounge beside them.</summary>
+        private static bool IsStairsRoom(float x, float y, float z)
+        {
+            const float off = CameraOff;
+            if (x > SecondTo || y > WellTop - off) return false;
+            if (z < WellFrom + off) return x > StairLeft + off && x < StairRight - off && y > StairY(x, z) + off && y < Deck + StairDoorHeight - 0.2f;
+            if (z > WellTo - off || x < WellLeft + off || y < StairY(x, z) + off) return false;
+            // Not in the walls between the flights and the lounge, nor in the rails on top of them
+            if (y > Upstairs + 1.02f + off) return true;
+            return !(z < LandingFrom + off && Math.Abs(x - StairRight) < off + 0.14f) && !(x > StairRight && Math.Abs(z - LandingFrom) < off + 0.14f);
+        }
+
         // ---- places ----
 
         public enum Room { Street, Lobby, Hall }
 
-        /// <summary>Which room a height above the floor doesn't matter for. The passages belong to the hall.</summary>
-        public static Room RoomAt(float z) => z < Doors ? Room.Street : z < LobbyTo ? Room.Lobby : Room.Hall;
+        /// <summary>Which room a place is in. The passages belong to the hall, and the stairs with the lounge to the lobby.</summary>
+        public static Room RoomAt(float x, float y, float z) => z < Doors ? Room.Street : z < LobbyTo || IsStairwell(x, y, z) ? Room.Lobby : Room.Hall;
 
         public readonly struct Spot
         {
@@ -218,19 +335,20 @@ namespace WebsiteMOTD
             public readonly int Row, Number;        // row 0 is the last one; numbers from the left, seen from the seats
             public readonly float X, Y, Z;          // on the floor, under the middle of the cushion
             public Seat(int row, int number, float x, float y, float z) { Row = row; Number = number; X = x; Y = y; Z = z; }
-            /// <summary>A is the front row.</summary>
-            public string Name => (char)('A' + Rows - 1 - Row) + (Number + 1).ToString();
+            /// <summary>A is the front row, and AA that of the balcony.</summary>
+            public string Name => (IsBalcony(Row) ? new string((char)('A' + Row - Rows), 2) : ((char)('A' + Rows - 1 - Row)).ToString()) + (Number + 1);
         }
 
         private static Seat[] seats;
 
+        /// <summary>Those on the balcony come last: a player with an older version of this mod doesn't know of them, and to them all others keep their numbers.</summary>
         public static Seat[] Seats
         {
             get
             {
                 if (seats != null) return seats;
                 var all = new List<Seat>();
-                for (int row = 0; row < Rows; row++)
+                for (int row = 0; row < Rows + BalconyRows; row++)
                 {
                     int aside = SeatsAside(row), number = 0;
                     float z = RowZ(row) + SeatIn, y = RowY(row);
@@ -245,7 +363,7 @@ namespace WebsiteMOTD
         /// <summary>Whether a player who is here sits: on their feet nobody gets that low between the seats, see SeatSink.</summary>
         public static bool IsSeated(float x, float y, float z)
         {
-            int row = RowAt(z);
+            int row = RowAt(y + SeatSink, z);
             return row >= 0 && Math.Abs(z - RowZ(row) - SeatIn) < 0.25f && Math.Abs(Math.Abs(x) - AisleX) > AisleHalf && y < RowY(row) - 0.25f;
         }
 
@@ -259,9 +377,11 @@ namespace WebsiteMOTD
             Wall,
             /// <summary>What stands in it.</summary>
             Furniture,
+            /// <summary>Nothing at all, only that nobody jumps up there.</summary>
+            Unseen,
         }
 
-        /// <summary>A box, turned around the vertical (Yaw) or sloping down along z (Pitch), in degrees. Or a round post.</summary>
+        /// <summary>A box, turned around the vertical (Yaw), sloping down (Pitch) towards where it is turned to, in degrees. Or a round post.</summary>
         public readonly struct Solid
         {
             public readonly string Name;
@@ -292,6 +412,14 @@ namespace WebsiteMOTD
                 double angle = Math.Atan2(ya - yb, zb - za);
                 float up = (float)Math.Cos(angle), forward = (float)Math.Sin(angle), length = (float)Math.Sqrt((zb - za) * (zb - za) + (yb - ya) * (yb - ya));
                 made.Add(new Solid(name, Kind.Floor, (x0 + x1) / 2f, (ya + yb) / 2f - up * thick / 2f, (za + zb) / 2f - forward * thick / 2f, x1 - x0, thick, length, 0f, (float)(angle * 180.0 / Math.PI)));
+            }
+            // The same along x, from xa to xb.
+            void SlopeAside(string name, float z0, float z1, float xa, float ya, float xb, float yb)
+            {
+                const float thick = 0.6f;
+                double angle = Math.Atan2(ya - yb, xb - xa);
+                float up = (float)Math.Cos(angle), forward = (float)Math.Sin(angle), length = (float)Math.Sqrt((xb - xa) * (xb - xa) + (yb - ya) * (yb - ya));
+                made.Add(new Solid(name, Kind.Floor, (xa + xb) / 2f - forward * thick / 2f, (ya + yb) / 2f - up * thick / 2f, (z0 + z1) / 2f, z1 - z0, thick, length, 90f, (float)(angle * 180.0 / Math.PI)));
             }
             // A regular shape of eight sides is four boxes laid across each other.
             void Eight(string name, Kind kind, float x, float z, float across, float y0, float y1)
@@ -346,23 +474,27 @@ namespace WebsiteMOTD
             Eight("sofa", Kind.Furniture, 0f, SofaZ, SofaRadius, Deck, Deck + 1.15f);
             BarSolids(Box, made);
             foreach (var thing in Furnishings) Box(thing.Name, Kind.Furniture, thing.X0, thing.X1, Deck, Deck + thing.Height, thing.Z0, thing.Z1);
+            // Who stood on it would be in the way of those who play.
+            Box("over the foosball", Kind.Unseen, FoosX - FoosHalfWide - FoosRim, FoosX + FoosHalfWide + FoosRim, Deck + 0.9f, Deck + 1.9f, FoosZ - FoosHalfLong - FoosEnd, FoosZ + FoosHalfLong + FoosEnd);
 
             // ---- passages: solid between them and beside them ----
             const float inner = AisleX - PassHalf, outer = AisleX + PassHalf;
             Box("between passages", Kind.Wall, -inner, inner, low, high, LobbyTo, 0f);
-            Both("beside passages", Kind.Wall, outer, 22f, low, high, LobbyTo, 0f);
+            Box("beside passages right", Kind.Wall, outer, 22f, low, high, LobbyTo, 0f);
             foreach (float z in new[] { LobbyTo, -0.4f })
             {
                 Both("passage door inside", Kind.Wall, inner, AisleX - PassDoorHalf, low, high, z, z + 0.4f);
                 Both("passage door outside", Kind.Wall, AisleX + PassDoorHalf, outer, low, high, z, z + 0.4f);
             }
 
+            UpstairsSolids(Box, Slope, SlopeAside, low, high);
+
             // ---- hall ----
             foreach (var arch in Arches) Both("hall " + arch.From, Kind.Wall, arch.Half, arch.Half + 4f, -1f, Deck + Tall, arch.From, arch.To);
             Box("behind the curtain", Kind.Wall, -20f, 20f, -1f, Tall, StageEnd, StageEnd + 3f);
             Box("last row's rail", Kind.Furniture, -MiddleHalf, MiddleHalf, Deck, Deck + 1.35f, Terraces - 0.12f, Terraces + 0.06f);
             Both("last row's rail", Kind.Furniture, SideFrom, Arches[0].Half, Deck, Deck + 1.35f, Terraces - 0.12f, Terraces + 0.06f);
-            for (int row = 0; row < Rows; row++)
+            for (int row = 0; row < Rows + BalconyRows; row++)
             {
                 float z = RowZ(row), y = RowY(row), side = SideFrom + 0.1f + SeatsAside(row) * SeatPitch;
                 Box("backs " + row, Kind.Furniture, -MiddleHalf + 0.1f, MiddleHalf - 0.1f, y, y + SeatBack, z + 0.1f, z + 0.42f);
@@ -371,6 +503,51 @@ namespace WebsiteMOTD
                 Both("cushions " + row, Kind.Furniture, SideFrom + 0.1f, side, y, y + SeatCushion, z + 0.42f, z + 1.06f);
             }
             return made;
+        }
+
+        /// <summary>The stairs in the lobby's back wall, the lounge above and the balcony. Of the steps players only feel the slope.</summary>
+        private static void UpstairsSolids(Action<string, Kind, float, float, float, float, float, float> box, Action<string, float, float, float, float, float, float> slope,
+            Action<string, float, float, float, float, float, float> slopeAside, float low, float high)
+        {
+            const float outer = -AisleX - PassHalf, over = Above + 0.3f, half = StepIn / 2f;
+            // The line through the middle of each tread, and so half a step ahead of the first riser
+            slope("stairs", WellLeft, SecondFrom, StairFrom - half, Deck, LandingFrom - half, LandingY);
+            box("landing", Kind.Floor, WellLeft, SecondFrom, LandingY - 0.6f, LandingY, LandingFrom - half, WellTo);
+            slopeAside("stairs up", LandingFrom, WellTo, SecondFrom - half, LandingY, SecondTo - half, Upstairs);
+            box("lounge", Kind.Floor, SecondTo - half, WellRight, over, Upstairs, WellFrom, 0f);
+            box("lounge beside the stairs", Kind.Floor, SecondFrom, SecondTo - half, over, Upstairs, WellFrom, LandingFrom);
+            foreach (float x in new[] { StairLeft - StairSide, StairRight }) box("stairs' side", Kind.Furniture, x, x + StairSide, Deck, Deck + 1.75f, StairFrom - 0.1f, LobbyTo);
+            box("beside the stairs", Kind.Wall, -22f, WellLeft, low, high, LobbyTo, 0f);
+            box("over the stairs' door", Kind.Wall, WellLeft, SecondFrom, Deck + StairDoorHeight, high, LobbyTo, WellFrom);
+            box("under the lounge", Kind.Wall, StairRight, outer, low, Upstairs - 0.05f, LobbyTo, LandingFrom);
+            box("beside passage left", Kind.Wall, SecondTo, outer, low, over, LandingFrom, 0f);
+            box("lounge front", Kind.Wall, SecondFrom, WellRight, over, high, LobbyTo, WellFrom);
+            box("hall behind the stairs", Kind.Wall, WellLeft, outer, low, high, WellTo, 0f);
+            box("hall beside the balcony's door", Kind.Wall, outer, BalconyDoorX - BalconyDoorHalf, over, high, WellTo, 0f);
+            box("hall beside the balcony's door 2", Kind.Wall, BalconyDoorX + BalconyDoorHalf, WellRight, over, high, WellTo, 0f);
+            box("hall over passage right", Kind.Wall, -WellRight, -outer, over, high, WellTo, 0f);
+            box("lounge rail", Kind.Furniture, SecondFrom - 0.14f, SecondFrom, Upstairs - 0.1f, Upstairs + 1.02f, WellFrom, LandingFrom);
+            box("lounge rail 2", Kind.Furniture, SecondFrom - 0.14f, SecondTo, Upstairs - 0.1f, Upstairs + 1.02f, LandingFrom - 0.14f, LandingFrom);
+            // What stands in the lounge
+            box("lounge bench", Kind.Furniture, -12.55f, -9.85f, Upstairs, Upstairs + 0.45f, WellFrom, WellFrom + 0.8f);
+            box("old projector", Kind.Furniture, -6.35f, WellRight, Upstairs, Upstairs + 1.5f, -4.45f, -2.75f);
+            box("over the old projector", Kind.Unseen, -6.35f, WellRight, Upstairs + 1.4f, Upstairs + 2.3f, -4.45f, -2.75f);
+            box("lounge palm", Kind.Furniture, WellRight - 0.75f, WellRight - 0.25f, Upstairs, Upstairs + 1.8f, WellTo - 0.75f, WellTo - 0.25f);
+
+            // ---- the balcony ----
+            const float down = BalconyStepsFrom - BalconyStepIn / 2f, landed = BalconyStepsFrom + 2.5f * BalconyStepIn, edge = BalconyEdge + 0.4f;
+            box("balcony middle", Kind.Floor, -MiddleHalf, MiddleHalf, BalconyUnder, Upstairs, 0f, BalconyFrontZ);
+            foreach (int side in new[] { 1, -1 })
+            {
+                float x0 = side * AisleX - AisleHalf, x1 = side * AisleX + AisleHalf, aside = side * (SideFrom + 21f) / 2f, wide = (21f - SideFrom) / 2f;
+                box("balcony side", Kind.Floor, aside - wide, aside + wide, BalconyUnder, Upstairs, 0f, BalconyFrontZ);
+                box("balcony aisle", Kind.Floor, x0, x1, BalconyUnder, Upstairs, 0f, down);
+                slope("balcony steps", x0, x1, down, Upstairs, landed, BalconyFront);
+                box("balcony end", Kind.Wall, side * (BalconyHalf + 0.5f) - 0.5f, side * (BalconyHalf + 0.5f) + 0.5f, BalconyUnder, high, 0f, edge);
+            }
+            box("balcony front", Kind.Floor, -21f, 21f, BalconyUnder - 0.3f, BalconyFront, BalconyFrontZ, edge);
+            // Nobody jumps down from it
+            box("balcony rail", Kind.Wall, -21f, 21f, BalconyUnder - 0.3f, high, BalconyEdge - 0.16f, edge);
         }
 
         /// <summary>The counter: along the front, with its corners cut off, and back along both sides. The gap is on the right.</summary>
@@ -402,7 +579,9 @@ namespace WebsiteMOTD
             new Thing("arcade", LobbyHalf - 1.15f, LobbyHalf, CabinetsFrom, CabinetsFrom + Cabinets * CabinetStep, 1.95f),
             new Thing("claw machine", ClawFront, ClawBack, ClawFrom, ClawTo, 2.05f),
             new Thing("air hockey", HockeyX - HockeyHalfX - 0.07f, HockeyX + HockeyHalfX + 0.07f, HockeyZ - HockeyHalfZ - 0.07f, HockeyZ + HockeyHalfZ + 0.07f, 0.95f),
-            new Thing("photo booth", -LobbyHalf, -LobbyHalf + 1.25f, -13.6f, -11.2f, 2.15f),
+            new Thing("foosball", FoosX - FoosHalfWide - FoosRim, FoosX + FoosHalfWide + FoosRim, FoosZ - FoosHalfLong - FoosEnd, FoosZ + FoosHalfLong + FoosEnd, 0.98f),
+            new Thing("photo booth", -LobbyHalf, BoothFront, BoothFrom, BoothTo, BoothHeight),
+            new Thing("fortune teller", -LobbyHalf, TellerFront, TellerZ - TellerHalf, TellerZ + TellerHalf, TellerHeight),
             new Thing("bench left", -LobbyHalf + 0.15f, -LobbyHalf + 0.85f, -26.6f, -23.8f, 0.45f),
             new Thing("bench left 2", -LobbyHalf + 0.15f, -LobbyHalf + 0.85f, -20.4f, -17.6f, 0.45f),
             // The machine where you pick a film: the first thing you see when you come in

@@ -6,7 +6,7 @@ using WebsiteMOTD;
 /// made at a place of its own. Its light comes in the game from where it is just then; what is kept in its corners is
 /// only how open they lie.
 /// </summary>
-sealed class LooseThings : Builder
+sealed partial class LooseThings : Builder
 {
     int count;
 
@@ -43,6 +43,8 @@ sealed class LooseThings : Builder
         // ---- games ----
         Thing("puck", s => Flat(s, Rgb(224, 24, 36, 1.7f))); Thing("mallet 0", s => Mallet(s, Rgb(236, 110, 24, 1.6f))); Thing("mallet 1", s => Mallet(s, Rgb(36, 176, 90, 1.6f)));
         Thing("stick 0", s => Joystick(s, Rgb(222, 28, 36, 1.8f))); Thing("stick 1", s => Joystick(s, Rgb(30, 96, 226, 1.8f))); Thing("stick 2", s => { On(Mat.Brass, Chrome); Turned(s, 0f, 0f, 0f, 12, 0.0075f, -0.005f, 0.007f, 0.085f); On(Mat.Paint, Rgb(20, 20, 24, 1.5f)); Turned(s, 0f, 0.07f, 0f, 18, 0f, 0f, 0.012f, 0.002f, 0.0165f, 0.02f, 0.018f, 0.055f, 0.0165f, 0.078f, 0.009f, 0.088f, 0f, 0.09f); });
+        Foosball();
+        Dressing();
         // The claw: a beam along z, a carriage on it, a hub, one finger (three are hung on it); the pivots are where they turn or run
         const float reach = CinemaPlan.ClawTo - CinemaPlan.ClawFrom; Thing("claw beam", s => { On(Mat.Brass, Chrome); foreach (int e in new[] { -1, 1 }) Box(s, e * 0.03f - 0.006f, -0.012f, -reach / 2f + 0.06f, e * 0.03f + 0.006f, 0.012f, reach / 2f - 0.06f, 0.003f); foreach (int e in new[] { -1, 1 }) { On(Mat.Paint, Rgb(30, 30, 36, 1.2f)); Box(s, -0.045f, -0.016f, e * (reach / 2f - 0.05f) - 0.014f, 0.045f, 0.02f, e * (reach / 2f - 0.05f) + 0.014f, 0.005f); } });
         Thing("claw carriage", s => { On(Mat.Paint, Rgb(236, 180, 40, 1.4f)); Box(s, -0.055f, -0.03f, -0.055f, 0.055f, 0.022f, 0.055f, 0.01f); On(Mat.Paint, Rgb(24, 24, 28, 1.2f)); Turned(s, 0f, -0.05f, 0f, 20, 0f, 0f, 0.026f, 0f, 0.03f, 0.006f, 0.03f, 0.024f); On(Mat.Brass, Chrome); foreach (int e in new[] { -1, 1 }) foreach (int f in new[] { -1, 1 }) Lying(s, e * 0.03f - 0.007f, 0.014f, f * 0.038f, 12, 0f, 0f, 0.011f, 0f, 0.011f, 0.014f, 0f, 0.014f); });

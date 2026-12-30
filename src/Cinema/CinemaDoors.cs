@@ -12,7 +12,7 @@ namespace WebsiteMOTD
     {
         private const float Wide = 82f;             // degrees
         private const float OpenSeconds = 0.14f, ShutSeconds = 0.42f;      // to get most of the way
-        private const float Near = 2.5f, Aside = 1.7f, StayNear = 3f;
+        private const float Near = 2.5f, Aside = 1.7f, StayNear = 3f, Over = 3.6f;      // over that somebody is in the lounge upstairs
 
         private sealed class Pair
         {
@@ -91,7 +91,7 @@ namespace WebsiteMOTD
             foreach (var one in people)
             {
                 float along = one.z - pair.Middle.z, aside = Mathf.Abs(one.x - pair.Middle.x);
-                if (aside > Aside + (pair.IsOpen ? 0.3f : 0f) || Mathf.Abs(along) > reach || Mathf.Abs(along) >= nearest) continue;
+                if (one.y > pair.Middle.y + Over || aside > Aside + (pair.IsOpen ? 0.3f : 0f) || Mathf.Abs(along) > reach || Mathf.Abs(along) >= nearest) continue;
                 nearest = Mathf.Abs(along);
                 from = along;
             }

@@ -51,7 +51,7 @@ sealed partial class Street : Builder
         foreach (int s in new[] { -1, 1 })
         {
             // Hems of gold
-            On(Mat.Velvet, Rgb(214, 160, 70)); foreach (var (z0, z1, y) in new[] { (-47f, K - 0.17f, R), (K, -33.3f, D) }) m.Box(new(s * (h - 0.09f), y + up - 0.006f, z0), new(s * (h - 0.04f), y + up + 0.004f, z1), 0f, Model.Side.Top); m.Box(new(s * h - 0.004f, R, -47f), new(s * h + 0.004f, R + up, K - 0.17f)); m.Box(new(s * h - 0.004f, D, K), new(s * h + 0.004f, D + up, -33.3f));
+            On(Mat.Velvet, Rgb(214, 160, 70)); foreach (var (z0, z1, y) in new[] { (-47f, K - 0.17f, R), (K, -33.3f, D) }) m.Box(new(s * (h - 0.09f), y + up - 0.006f, z0), new(s * (h - 0.04f), y + up + 0.004f, z1), 0f, Model.Side.Top); m.Box(new(s * h - 0.004f, R, -47f), new(s * h + 0.004f, R + up - 0.001f, K - 0.17f)); m.Box(new(s * h - 0.004f, D, K), new(s * h + 0.004f, D + up - 0.001f, -33.3f));
             for (float z = CinemaPlan.RopeFrom; z < CinemaPlan.RopeTo + 0.1f; z += 1.3f) { RopePost(new(s * CinemaPlan.RopeX, D, z)); if (z < CinemaPlan.RopeTo - 0.6f) Rope(new(s * CinemaPlan.RopeX, D, z), new(s * CinemaPlan.RopeX, D, z + 1.3f), Rgb(140, 16, 30)); }
         }
     }
@@ -82,16 +82,16 @@ sealed partial class Street : Builder
             float cx = left + w / 2f; On(Mat.Stone, Rgb(190, 170, 136)); m.Flat(new(cx - half, low, z), new(cx - half, low, z + 0.3f), new(cx - half, high, z + 0.3f), new(cx - half, high, z), X); m.Flat(new(cx + half, low, z), new(cx + half, low, z + 0.3f), new(cx + half, high, z + 0.3f), new(cx + half, high, z), -X); m.Flat(new(cx - half, low, z), new(cx + half, low, z), new(cx + half, low, z + 0.3f), new(cx - half, low, z + 0.3f), Y); m.Flat(new(cx - half, high, z), new(cx + half, high, z), new(cx + half, high, z + 0.3f), new(cx - half, high, z + 0.3f), -Y);
             m.Split = 0f; int panes = 7; for (int k = 0; k < panes; k++) { float t = k / (panes - 1f); m.Shining(Vector4.Lerp(Rgb(255, 150, 60), Rgb(255, 214, 140), 1f - t), 0.95f - 0.55f * t); m.Picture(new(cx - half, low + (high - low) * k / panes, z + 0.28f), X * (2f * half), Y * ((high - low) / panes), Vector4.Zero); } m.Split = 1.4f;
             On(Mat.Paint, Rgb(22, 20, 20, 1.1f)); for (int k = 1; k < panes * 2; k++) m.Box(new(cx - half, low + (high - low) * k / (panes * 2f) - 0.012f, z + 0.24f), new(cx + half, low + (high - low) * k / (panes * 2f) + 0.012f, z + 0.275f)); foreach (float d in new[] { -0.14f, 0.14f }) m.Box(new(cx + d - 0.012f, low, z + 0.235f), new(cx + d + 0.012f, high, z + 0.275f));
-            On(Mat.Stone, Cream); m.Box(new(cx - half - 0.16f, low - 0.2f, z - 0.12f), new(cx + half + 0.16f, low, z + 0.05f), 0.03f);
+            On(Mat.Stone, Cream); m.Box(new(cx - half - 0.16f, low - 0.2f, z - 0.12f), new(cx + half + 0.16f, low + 0.003f, z + 0.05f), 0.03f);
             // Ribs at the step's outer edge, bundled like organ pipes, each a bit higher
-            On(Mat.Stone, Rgb(240, 222, 188)); for (int k = 0; k < 3; k++) { float rx = s * (x1 - 0.17f - 0.27f * k), h = top + 0.35f + 0.3f * k - Under; m.Lathe(new(rx, Under, z), Y, [new(0f, 0f), new(0.125f, 0f), new(0.125f, h - 0.16f), new(0.105f, h - 0.07f), new(0.05f, h), new(0f, h + 0.01f)], 12); }
+            On(Mat.Stone, Rgb(240, 222, 188)); for (int k = 0; k < 3; k++) { float rx = s * (x1 - 0.17f - 0.27f * k), h = top + 0.35f + 0.3f * k - Under; m.Lathe(new(rx, Under, z), Y, [new(0f, 0.003f), new(0.125f, 0.003f), new(0.125f, h - 0.16f), new(0.105f, h - 0.07f), new(0.05f, h), new(0f, h + 0.01f)], 12); }
             Tube([new(s * (x1 - 0.98f), Under + 3.1f, z - 0.05f), new(s * (x1 - 0.98f), top - 0.35f, z - 0.05f)], i % 2 == 0 ? NeonTeal : NeonPink, 2.0f, 0.024f, 9f, Shine.Steady, 0f, false, 0.32f, -Z);
             // The top: a band of fans, and a lip
-            On(Mat.Paint, Rgb(20, 92, 88, 1.1f)); m.Box(new(left, top - 1.05f, z - 0.05f), new(left + w, top - 0.35f, z + 0.02f)); On(Mat.Brass, Gold); m.Box(new(left, top - 0.36f, z - 0.09f), new(left + w, top - 0.28f, z), 0.01f); m.Box(new(left, top - 1.12f, z - 0.09f), new(left + w, top - 1.04f, z), 0.01f);
+            On(Mat.Paint, Rgb(20, 92, 88, 1.1f)); m.Box(new(left - 0.003f, top - 1.05f, z - 0.05f), new(left + w + 0.003f, top - 0.35f, z + 0.02f)); On(Mat.Brass, Gold); m.Box(new(left, top - 0.36f, z - 0.09f), new(left + w, top - 0.28f, z), 0.01f); m.Box(new(left, top - 1.12f, z - 0.09f), new(left + w, top - 1.04f, z), 0.01f);
             int fans = Math.Max(1, (int)(w / 0.7f)); for (int k = 0; k < fans; k++) { var c = new Vector3(left + (k + 0.5f) * w / fans, top - 1.03f, z - 0.055f); for (int j = 0; j <= 6; j++) { float a = MathF.PI * j / 6f; var d = new Vector3(MathF.Cos(a), MathF.Sin(a), 0f); m.Beam(c + d * 0.1f, c + d * 0.3f, 0.022f, 0.022f); } m.Tube(Enumerable.Range(0, 9).Select(j => { float a = MathF.PI * j / 8f; return c + new Vector3(MathF.Cos(a), MathF.Sin(a), 0f) * 0.31f; }).ToArray(), 0.014f, 5); }
-            On(Mat.Stone, Rgb(214, 194, 158)); m.Box(new(left, top - 0.28f, z - 0.16f), new(left + w, top, z + 0.4f), 0.03f); m.Box(new(left + (s < 0 ? 0.0f : 0f), top, z - 0.08f), new(left + w, top + 0.18f, z + 0.4f), 0.03f);
+            On(Mat.Stone, Rgb(214, 194, 158)); m.Box(new(left - 0.003f, top - 0.28f, z - 0.16f), new(left + w + 0.003f, top, z + 0.4f), 0.03f); m.Box(new(left - 0.003f, top, z - 0.08f), new(left + w + 0.003f, top + 0.18f, z + 0.4f), 0.03f);
             // Each stands a bit in front of the one beside it
-            if (i > 0) { On(Mat.Stone, Cream); m.Flat(new(s * x1, Under, z), new(s * x1, Under, z + 0.16f), new(s * x1, Steps[i - 1].top, z + 0.16f), new(s * x1, Steps[i - 1].top, z), X * s); m.Flat(new(left, Under, z), new(left + w, Under, z), new(left + w, Under, F), new(left, Under, F), -Y); On(Mat.Stone, Rgb(200, 180, 146)); m.Flat(new(s * x1, Steps[i - 1].top, z), new(s * x1, Steps[i - 1].top, z + 6f), new(s * x1, top, z + 6f), new(s * x1, top, z), X * s); }
+            if (i > 0) { On(Mat.Stone, Cream); m.Flat(new(s * x1, Under, z), new(s * x1, Under, z + 0.16f), new(s * x1, Steps[i - 1].top, z + 0.16f), new(s * x1, Steps[i - 1].top, z), X * s); m.Flat(new(left, Under + 0.006f, z), new(left + w, Under + 0.006f, z), new(left + w, Under + 0.006f, F), new(left, Under + 0.006f, F), -Y); On(Mat.Stone, Rgb(200, 180, 146)); m.Flat(new(s * x1, Steps[i - 1].top, z), new(s * x1, Steps[i - 1].top, z + 6f), new(s * x1, top, z + 6f), new(s * x1, top, z), X * s); }
             // Washed with light from the marquee's roof
             lamps.Add(Lamp.Spot(zone, new(cx, Under + 2.6f, z - 1.5f), new Vector3(0f, 1f, 0.17f), 14f, 58f, L(WarmGlow, 26f), 0.1f));
         }
@@ -164,7 +164,7 @@ sealed partial class Street : Builder
         On(Mat.Paint, Rgb(70, 66, 62, 0.9f)); for (float x = cell; x < w - 0.1f; x += cell) m.Oriented(At(x, h / 2f, 0.026f), right, Y, n, new(0.005f, h / 2f - band, 0.006f)); for (int row = 0; row <= 3; row++) foreach (float d in new[] { 0.055f, 0.0f }) { float y = band + row * (h - 2f * band) / 3f + (row == 3 ? -0.02f : 0.045f) + d * 0f; m.Oriented(At(w / 2f, y, 0.03f), right, Y, n, new(w / 2f, 0.010f, 0.012f)); break; }
         foreach (float y in new[] { band / 2f, h - band / 2f })
         {
-            On(Mat.Paint, Rgb(120, 14, 28, 1.05f)); m.Oriented(At(w / 2f, y, 0.03f), right, Y, n, new(w / 2f, band / 2f, 0.05f)); On(Mat.Brass, Gold); foreach (float e in new[] { -1f, 1f }) m.Oriented(At(w / 2f, y + e * (band / 2f - 0.02f), 0.05f), right, Y, n, new(w / 2f, 0.028f, 0.06f), 0.01f);
+            On(Mat.Paint, Rgb(120, 14, 28, 1.05f)); m.Oriented(At(w / 2f, y, 0.03f), right, Y, n, new(w / 2f, band / 2f + 0.003f, 0.05f)); On(Mat.Brass, Gold); foreach (float e in new[] { -1f, 1f }) m.Oriented(At(w / 2f, y + e * (band / 2f - 0.02f), 0.05f), right, Y, n, new(w / 2f, 0.028f, 0.06f), 0.01f);
             Row(At(0.42f, y, 0.08f), At(w - 0.42f, y, 0.08f), n, 0.235f, 0.046f, Shine.Chase, 4f, 2.7f, 0.2f);
         }
         m.Places.Add(("board " + name, At(w / 2f, h / 2f, 0.045f), n, new(w - 1.1f, h - 2f * band - 0.1f, 3f, 0f)));
@@ -204,7 +204,7 @@ sealed partial class Street : Builder
         foreach (int s in new[] { -1, 1 })
         {
             // The frame, its post, and the lights above the doors
-            On(Mat.Brass, Gold); const float t = 0.07f; m.Box(new(s * (a - t), D, z - 0.09f), new(s * a, D + h + t, z + 0.24f), 0.012f); m.Box(new(s * b, D, z - 0.09f), new(s * (b + t), D + h + t, z + 0.24f), 0.012f); m.Box(new(s * a, D + h, z - 0.09f), new(s * b, D + h + t, z + 0.24f), 0.012f); m.Box(new(s * (p - ph), D, z - 0.1f), new(s * (p + ph), D + h, z + 0.2f), 0.02f); m.Box(new(s * a, D + leaf + 0.02f, z - 0.03f), new(s * b, D + leaf + 0.1f, z + 0.12f), 0.01f);
+            On(Mat.Brass, Gold); const float t = 0.07f; m.Box(new(s * (a - t), D, z - 0.09f), new(s * (a + 0.004f), D + h + t, z + 0.24f), 0.012f); m.Box(new(s * (b - 0.004f), D, z - 0.09f), new(s * (b + t), D + h + t, z + 0.24f), 0.012f); m.Box(new(s * a, D + h - 0.004f, z - 0.09f), new(s * b, D + h + t, z + 0.24f), 0.012f); m.Box(new(s * (p - ph), D, z - 0.1f), new(s * (p + ph), D + h, z + 0.2f), 0.02f); m.Box(new(s * a, D + leaf + 0.02f, z - 0.03f), new(s * b, D + leaf + 0.1f, z + 0.12f), 0.01f);
             On(Mat.Noir); m.Box(new(s * a, D - 0.02f, z - 0.09f), new(s * b, D + 0.006f, z + 0.2f));
             foreach (var (x0, x1) in new[] { (a, p - ph), (p + ph, b) })
             {
@@ -293,7 +293,7 @@ sealed partial class Street : Builder
         {
             k++; float cx = (o.X + o.Z) / 2f, y0 = ground + o.Y, y1 = ground + o.W; m.Split = 3f; const float deep = 0.2f;
             On(Mat.Brick, Model.Dim(brick, 0.8f)); m.Flat(At(o.X, y0, 0), At(o.X, y0, -deep), At(o.X, y1, -deep), At(o.X, y1, 0), right); m.Flat(At(o.Z, y0, 0), At(o.Z, y0, -deep), At(o.Z, y1, -deep), At(o.Z, y1, 0), -right); m.Flat(At(o.X, y1, 0), At(o.Z, y1, 0), At(o.Z, y1, -deep), At(o.X, y1, -deep), -Y); m.Flat(At(o.X, y0, 0), At(o.Z, y0, 0), At(o.Z, y0, -deep), At(o.X, y0, -deep), Y);
-            On(Mat.Stone, stone); m.Oriented(At(cx, y0 - 0.06f, 0f), right, Y, n, new(ww / 2f + 0.1f, 0.06f, 0.1f), 0f); m.Oriented(At(cx, y1 + 0.1f, 0f), right, Y, n, new(ww / 2f + 0.12f, 0.1f, 0.045f), 0f);
+            On(Mat.Stone, stone); m.Oriented(At(cx, y0 - 0.056f, 0f), right, Y, n, new(ww / 2f + 0.1f, 0.06f, 0.1f), 0f); m.Oriented(At(cx, y1 + 0.096f, 0f), right, Y, n, new(ww / 2f + 0.12f, 0.1f, 0.045f), 0f);
             // A room behind it, or a curtain in the dark. Far off only its light
             bool on = Model.Random(k, 3) < 0.46f, there = MathF.Abs(At(cx, 0f, 0f).X) < 44f, near = MathF.Abs(At(cx, 0f, 0f).X) < 27f; var pane = new Spot(At(cx, y0, -deep), n); m.Split = 0f;
             if (on && there) { float lit = (0.6f + 0.6f * Model.Random(k, 6)) * bright; Upstairs(pane, ww, wh, MathF.Min(0.5f, (w / across - ww) / 2f - 0.06f), k, lit, near); lamps.Add(Lamp.Panel(zone, At(cx, (y0 + y1) / 2f, 0.03f), right * (ww / 2f), Vector3.Cross(n, right) * (wh / 2f), L(Rgb(255, 188, 110), lit * 0.3f))); }

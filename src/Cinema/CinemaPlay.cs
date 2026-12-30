@@ -9,10 +9,11 @@ using Keys = WebsiteMOTD.Arcade.Keys;
 namespace WebsiteMOTD
 {
     /// <summary>
-    /// The games in the lobby: eight cabinets, the claw machine and the two ends of the air hockey table, which are
-    /// eleven places to stand at. Whoever takes one is put in front of it by the server and stays there until they
-    /// leave it. In this class is who stands where. What they see is in <see cref="CinemaArcade"/>,
-    /// <see cref="CinemaClaw"/> and <see cref="CinemaHockey"/>.
+    /// The games in the lobby: eight cabinets, the claw machine, the two ends of the air hockey table, the four places
+    /// at the foosball table, and the two seats in the photo booth. Whoever takes one is put in front of it by the server
+    /// and stays there until they leave it. In this class is who is where. What they see is in <see cref="CinemaArcade"/>,
+    /// <see cref="CinemaClaw"/>, <see cref="CinemaHockey"/>, <see cref="CinemaFoosball"/> and <see cref="CinemaBooth"/>.
+    /// And there is the fortune teller, whom one only asks something: <see cref="CinemaTeller"/>.
     ///
     ///   client to server:   play|place   leave   keys|place|from which step|the keys since (see <see cref="Runs"/>)
     ///   server to clients:  play|place|player|number it begins with (player 0: nobody)
@@ -24,7 +25,14 @@ namespace WebsiteMOTD
     /// </summary>
     internal static class CinemaPlay
     {
-        public const int Claw = CinemaPlan.Cabinets, South = Claw + 1, North = Claw + 2, Places = North + 1;
+        // What is new comes last: a player with an older version doesn't know of it, and to them the others keep their numbers.
+        public const int Claw = CinemaPlan.Cabinets, South = Claw + 1, North = Claw + 2, Foosball = North + 1, Booth = Foosball + 4, Places = Booth + CinemaBooth.Seats;
+        /// <summary>So many there were before the lobby had anything to do on its left.</summary>
+        private const int OnTheRight = North + 1;
+
+        private static bool IsHockey(int place) => place == South || place == North;
+        public static bool IsFoosball(int place) => place >= Foosball && place < Foosball + 4;
+        public static bool IsBooth(int place) => place >= Booth && place < Places;
 
         private const float Reach = 1.35f, ServerReach = 4f, Facing = 62f;      // metres from where one stands at it, and degrees
         private const float SendSeconds = 0.1f, TellSeconds = 0.15f, AskSeconds = 0.3f;
@@ -40,10 +48,16 @@ namespace WebsiteMOTD
         {
             if (place < Claw) return new Vector3(CinemaPlan.LobbyHalf - 1.66f, CinemaPlan.Deck, CinemaPlan.CabinetZ(place));
             if (place == Claw) return new Vector3(CinemaPlan.ClawFront - 0.55f, CinemaPlan.Deck, (CinemaPlan.ClawFrom + CinemaPlan.ClawTo) / 2f);
+            if (IsFoosball(place)) return CinemaFoosball.StandAt(place - Foosball);
+            if (IsBooth(place)) return CinemaBooth.SeatAt(place - Booth);
             return new Vector3(CinemaPlan.HockeyX, CinemaPlan.Deck, CinemaPlan.HockeyZ + (place == South ? -1f : 1f) * (CinemaPlan.HockeyHalfZ + 0.52f));
         }
 
-        public static float YawAt(int place) => place <= Claw ? 90f : place == South ? 0f : 180f;
+        public static float YawAt(int place) => place <= Claw ? 90f : IsFoosball(place) ? CinemaFoosball.YawAt(place - Foosball) : place == South || IsBooth(place) ? 0f : 180f;
+
+        // From where one gets to it: there already, but for the booth, which has a way in.
+        private static Vector3 ComeFrom(int place) => IsBooth(place) ? CinemaBooth.Entry : StandAt(place);
+        private static float ComeYaw(int place) => IsBooth(place) ? CinemaBooth.EntryYaw : YawAt(place);
 
         private static Machine Make(int place, int seed)
         {
@@ -61,7 +75,7 @@ namespace WebsiteMOTD
             public Player Player;
             public ulong Id;
             public int Seed;
-            public Machine Machine;             // null at the hockey table
+            public Machine Machine;             // null at the tables
             public readonly Runs Past = new Runs();
             public float Since;
             public int Finished, Wins;
@@ -80,6 +94,9 @@ namespace WebsiteMOTD
             told.Clear();
             nextAsk.Clear();
             CinemaHockey.ServerStop();
+            CinemaFoosball.ServerStop();
+            CinemaBooth.ServerStop();
+            CinemaTeller.ServerStop();
         }
 
         /// <summary>To somebody who has just come: who plays, and the best scores.</summary>
@@ -89,6 +106,8 @@ namespace WebsiteMOTD
             for (int place = 0; place < Places; place++) if (sessions[place] != null) Cinema.ServerTell(client, Says(place));
             for (int kind = 0; kind < CinemaScores.Kinds.Length; kind++) Cinema.ServerTell(client, Best(kind));
             CinemaHockey.ServerGreet(client);
+            CinemaFoosball.ServerGreet(client);
+            CinemaBooth.ServerGreet(client);
         }
 
         public static void ServerForget(ulong client) => told.Remove(client);
@@ -119,6 +138,15 @@ namespace WebsiteMOTD
                 case "goal":
                     CinemaHockey.ServerGoal(player, Number(1), Number(2));
                     break;
+                case "foosgoal":
+                    CinemaFoosball.ServerGoal(player, Number(1), Number(2));
+                    break;
+                case "booth":
+                    CinemaBooth.FromClient(player, parts);
+                    break;
+                case "fortune":
+                    CinemaTeller.FromClient(player);
+                    break;
             }
         }
 
@@ -140,12 +168,20 @@ namespace WebsiteMOTD
             sessions[place] = new Session { Player = player, Id = player.NetworkObjectId, Seed = seed, Machine = Make(place, seed), Since = Time.unscaledTime };
             foreach (var one in told.Values) one[place] = 0;
             Cinema.ServerTell(Says(place));
-            if (place > Claw) CinemaHockey.ServerMatch();
+            ServerChanged(place, true);
+        }
+
+        private static void ServerChanged(int place, bool came)
+        {
+            if (IsHockey(place)) CinemaHockey.ServerMatch();
+            else if (IsFoosball(place)) CinemaFoosball.ServerChanged(place, came);
+            else if (IsBooth(place)) CinemaBooth.ServerChanged(place - Booth);
         }
 
         private static void ServerLeave(Player player)
         {
-            if (ServerEnd(player)) CinemaGameMode.Running.StepBack(player);
+            int place = ServerPlaceOf(player);
+            if (ServerEnd(player)) CinemaGameMode.Running.StepBack(player, IsBooth(place) ? CinemaBooth.Outside(place - Booth) : null);
         }
 
         /// <summary>The game is over for them, one way or the other. False if there was none.</summary>
@@ -161,7 +197,7 @@ namespace WebsiteMOTD
             }
             sessions[place] = null;
             Cinema.ServerTell(Says(place));
-            if (place > Claw) CinemaHockey.ServerMatch();
+            ServerChanged(place, false);
             return true;
         }
 
@@ -213,13 +249,15 @@ namespace WebsiteMOTD
         public static void ServerTick()
         {
             CinemaHockey.ServerTick();
+            CinemaFoosball.ServerTick();
+            CinemaBooth.ServerTick();
             if (Time.unscaledTime < nextTell) return;
             nextTell = Time.unscaledTime + TellSeconds;
             if (sessions.All(one => one?.Machine == null)) return;
             foreach (ulong client in Cinema.Audience())
             {
                 var viewer = Cinema.PlayerOf(client);
-                if (viewer && viewer.PlayerBody && viewer.PlayerBody.transform.position.z > CinemaPlan.LobbyTo + 3f) continue;
+                if (viewer && viewer.PlayerBody && !viewer.PlayerBody.transform.position.SeesLobby()) continue;
                 if (!told.TryGetValue(client, out var had)) told[client] = had = new int[Places];
                 for (int place = 0; place <= Claw; place++)
                 {
@@ -346,10 +384,16 @@ namespace WebsiteMOTD
             CinemaArcade.Start();
             CinemaClaw.Start();
             CinemaHockey.Start();
+            CinemaFoosball.Start();
+            CinemaBooth.Start();
+            CinemaTeller.Start();
         }
 
         public static void Stop()
         {
+            CinemaTeller.Stop();
+            CinemaBooth.Stop();
+            CinemaFoosball.Stop();
             CinemaHockey.Stop();
             CinemaClaw.Stop();
             CinemaArcade.Stop();
@@ -362,6 +406,9 @@ namespace WebsiteMOTD
             mine = -1;
             wonAt = -100f;
             CinemaHockey.Forget();
+            CinemaFoosball.Forget();
+            CinemaBooth.Forget();
+            CinemaTeller.Forget();
         }
 
         public static void FromServer(string[] parts)
@@ -383,6 +430,15 @@ namespace WebsiteMOTD
                     break;
                 case "won":
                     Won(Number(1), Number(2));
+                    break;
+                case "foos":
+                    CinemaFoosball.FromServer(parts);
+                    break;
+                case "booth":
+                    CinemaBooth.FromServer(parts);
+                    break;
+                case "fortune":
+                    CinemaTeller.FromServer(parts);
                     break;
                 default:
                     CinemaHockey.FromServer(parts);
@@ -408,7 +464,9 @@ namespace WebsiteMOTD
                 mine = -1;
                 leftAt = Time.unscaledTime;
             }
-            if (place > Claw) CinemaHockey.PlayersChanged();
+            if (IsHockey(place)) CinemaHockey.PlayersChanged();
+            else if (IsFoosball(place)) CinemaFoosball.PlayersChanged();
+            else if (IsBooth(place)) CinemaBooth.PlayersChanged(place - Booth);
         }
 
         private static void Won(int dollars, int rank)
@@ -426,12 +484,17 @@ namespace WebsiteMOTD
             CinemaArcade.Tick();
             CinemaClaw.Tick();
             CinemaHockey.Tick();
+            CinemaFoosball.Tick();
+            CinemaBooth.Tick();
         }
 
         public static void LateTick()
         {
             CinemaClaw.LateTick();
             CinemaHockey.LateTick();
+            CinemaFoosball.LateTick();
+            CinemaBooth.LateTick();
+            CinemaTeller.LateTick();
         }
 
         /// <summary>Where the camera is while the player plays: close enough to see well, and looking at it.</summary>
@@ -439,6 +502,8 @@ namespace WebsiteMOTD
         {
             if (mine < Claw) CinemaArcade.View(mine, out eye, out look, out field);
             else if (mine == Claw) CinemaClaw.View(out eye, out look, out field);
+            else if (IsFoosball(mine)) CinemaFoosball.View(mine - Foosball, out eye, out look, out field);
+            else if (IsBooth(mine)) CinemaBooth.View(out eye, out look, out field);
             else CinemaHockey.View(mine == North ? 1 : 0, out eye, out look, out field);
         }
 
@@ -457,39 +522,61 @@ namespace WebsiteMOTD
         {
             float now = Time.unscaledTime;
             if (now - wonAt < WonSeconds) return wonText;
+            if (IsFoosball(mine) && CinemaFoosball.News() is { } news) return news;
+            if (IsBooth(mine)) return CinemaBooth.Hint(now - mineSince < HintSeconds);
             if (now - mineSince > HintSeconds) return null;
             if (mine < Claw) return HowTo[KindOf(mine)] + Leave;
             if (mine == Claw) return "{Move Forward} {Turn Left} {Move Backward} {Turn Right} to move the claw, {Jump} to let it down" + Leave;
+            if (IsFoosball(mine)) return "Move the mouse to push and turn " + (CinemaFoosball.HasMate ? "your two rods" : "the rods") + ", {Track} or {Jump} to kick" + (CinemaFoosball.IsAlone ? ". First to " + CinemaFoosball.Goals + " wins, others can join" : ". First to " + CinemaFoosball.Goals + " wins") + Leave;
             return "Move the mouse to play" + (CinemaHockey.IsAlone ? ", until somebody takes the other end" : "") + ". First to " + CinemaHockey.Goals + " wins" + Leave;
         }
 
         /// <summary>What there is to play right here. Null: nothing.</summary>
         public static string Offer(Vector3 at, bool pressed)
         {
-            if (!CinemaProps.Any || at.x < CinemaPlan.HockeyX - 3f) return Time.unscaledTime - wonAt < WonSeconds ? wonText : null;
+            // An older server knows only of what is on the right.
+            int all = Cinema.HasLeftSide ? Places : OnTheRight;
+            if (!CinemaProps.Any || Mathf.Abs(at.x) < CinemaPlan.HockeyX - 3f) return Time.unscaledTime - wonAt < WonSeconds ? wonText : null;
             int best = -1;
-            float least = Reach * Reach;
-            for (int place = 0; place < Places; place++)
+            float least = float.MaxValue;
+            for (int place = 0; place < all; place++)
             {
-                float away = (StandAt(place) - at).sqrMagnitude;
+                float away = (ComeFrom(place) - at).sqrMagnitude;
+                if (away > Reach * Reach) continue;
+                // Where somebody stands is only of interest if there is nothing free beside it.
+                if (rounds[place] != null) away += Reach * Reach;
                 if (away >= least) continue;
                 least = away;
                 best = place;
             }
-            if (best < 0) return null;
+            if (best < 0) return Cinema.HasLeftSide ? CinemaTeller.Offer(at, pressed) : null;
             var ahead = CinemaLook.Ahead;
-            if (Vector3.Angle(new Vector3(ahead.x, 0f, ahead.z), Quaternion.Euler(0f, YawAt(best), 0f) * Vector3.forward) > Facing) return null;
+            if (Vector3.Angle(new Vector3(ahead.x, 0f, ahead.z), Quaternion.Euler(0f, ComeYaw(best), 0f) * Vector3.forward) > Facing) return null;
             var there = rounds[best];
-            if (there != null)
+            if (there != null && !IsBooth(best))
             {
                 var player = CinemaHands.PlayerOf(there.Who);
                 return "**" + (player ? CinemaScores.Clean(player.Username) : "Somebody") + "** is playing";
             }
-            if (pressed && Time.unscaledTime - leftAt > SettleSeconds) Cinema.Ask("play|" + best);
-            string what = best < Claw ? "**" + Names[KindOf(best)] + "**" : best == Claw ? "the claw machine" : "air hockey";
-            var other = best > Claw ? rounds[best == South ? North : South] : null;
-            var against = other == null ? null : CinemaHands.PlayerOf(other.Who);
-            return "{press,press:Use} to play " + what + (against ? " against **" + CinemaScores.Clean(against.Username) + "**" : "");
+            if (pressed && there == null && Time.unscaledTime - leftAt > SettleSeconds) Cinema.Ask("play|" + best);
+            if (IsBooth(best)) return CinemaBooth.Offer();
+            string what = best < Claw ? "**" + Names[KindOf(best)] + "**" : best == Claw ? "the claw machine" : IsFoosball(best) ? "foosball" : "air hockey";
+            return "{press,press:Use} to play " + what + Company(best);
+        }
+
+        /// <summary>Who is at a table already: " with ...", " against ...", or nothing.</summary>
+        private static string Company(int place)
+        {
+            string Name(int at)
+            {
+                var player = rounds[at] == null ? null : CinemaHands.PlayerOf(rounds[at].Who);
+                return player ? "**" + CinemaScores.Clean(player.Username) + "**" : null;
+            }
+            if (IsHockey(place)) return Name(place == South ? North : South) is { } other ? " against " + other : "";
+            if (!IsFoosball(place)) return "";
+            int slot = place - Foosball, first = Foosball + (slot < 2 ? 2 : 0);
+            string mate = Name(Foosball + (slot ^ 1)), one = Name(first), two = Name(first + 1);
+            return (mate == null ? "" : " with " + mate) + (one == null && two == null ? "" : " against " + (one == null ? two : two == null ? one : one + " and " + two));
         }
     }
 }

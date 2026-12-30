@@ -124,7 +124,7 @@ sealed class Hall : Builder
         bool door = i == 4, organ = i == 5; float dz = 35.4f, dh = 2.35f, dw = 0.95f;
         if (i < 6) Band(Mat.Walnut, Walnut, _ => foot, Rail, 0f, z0, z1);
         Band(i == 6 ? Mat.Brass : Mat.Plaster, i == 6 ? OldGold : Model.Dim(Sky[i], 0.62f), z => i == 6 ? foot : Rail(z), _ => Spring, 0f, z0, z1); if (i == 6) return;
-        Line(Mat.Walnut, DarkWalnut, z => Rail(z) - 0.03f, 0.07f, 0.09f, z0, z1); Line(Mat.Brass, Gold, z => Rail(z) + 0.03f, 0.05f, 0.03f, z0, z1); Line(Mat.Brass, OldGold, z => Rail(z) - 1.1f, 0.02f, 0.02f, z0, z1);
+        foreach (var (from, to) in door ? new[] { (z0, dz - dw - 0.1f), (dz + dw + 0.1f, z1) } : [(z0, z1)]) { Line(Mat.Walnut, DarkWalnut, z => Rail(z) - 0.03f, 0.07f, 0.09f, from, to); Line(Mat.Brass, Gold, z => Rail(z) + 0.03f, 0.05f, 0.03f, from, to); Line(Mat.Brass, OldGold, z => Rail(z) - 1.1f, 0.02f, 0.02f, from, to); }
         On(Mat.Brass, OldGold); int strips = Math.Max(1, (int)MathF.Round((z1 - z0) / 1.2f)); for (int k = 1; k < strips; k++) { float z = z0 + (z1 - z0) * k / strips; if (door && MathF.Abs(z - dz) < dw + 0.2f) continue; Upright(z, Rail(z) - 1.1f, Rail(z) - 0.08f, 0.03f, 0.018f); }
         if (organ) { Organ(x, n, right); return; }
         // Silk in frames of gold, and a big fan of light in the middle of each
@@ -157,11 +157,11 @@ sealed class Hall : Builder
         lamps.Add(Lamp.Panel(zone, new Vector3(x, 3.9f, zc) + n * 0.3f, right * (half * step * 0.8f), Vector3.Cross(n, right) * 2f, L(Dawn[5], 1.1f)));
     }
 
-    void ExitDoor(Vector3 foot, Vector3 n, float half, float h)
+    void ExitDoor(Vector3 foot, Vector3 n, float half, float h, float sign = 0f, float before = 0.1f)
     {
-        var right = Right(n); Vector3 At(float x, float y, float d) => foot + right * x + Y * y + n * d; On(Mat.Noir); foreach (int e in new[] { -1, 1 }) m.Oriented(At(e * (half + 0.09f), (h + 0.18f) / 2f, 0.04f), right, Y, n, new(0.09f, (h + 0.18f) / 2f, 0.05f), 0.012f); m.Oriented(At(0f, h + 0.09f, 0.04f), right, Y, n, new(half, 0.09f, 0.05f), 0.012f);
+        var right = Right(n); Vector3 At(float x, float y, float d) => foot + right * x + Y * y + n * d; On(Mat.Noir); foreach (int e in new[] { -1, 1 }) m.Oriented(At(e * (half + 0.088f), (h + 0.18f) / 2f, 0.04f), right, Y, n, new(0.092f, (h + 0.18f) / 2f, 0.05f), 0.012f); m.Oriented(At(0f, h + 0.088f, 0.04f), right, Y, n, new(half, 0.092f, 0.05f), 0.012f);
         foreach (int e in new[] { -1, 1 }) { On(Mat.Walnut, DarkWalnut); m.Oriented(At(e * half / 2f, h / 2f, 0.02f), right, Y, n, new(half / 2f - 0.006f, h / 2f, 0.03f), 0.008f); On(Mat.Brass, Gold); m.Oriented(At(e * half / 2f, 1.05f, 0.09f), right, Y, n, new(half / 2f - 0.1f, 0.03f, 0.02f), 0.01f); foreach (float o in new[] { -1f, 1f }) m.Oriented(At(e * half / 2f + o * (half / 2f - 0.13f), 1.05f, 0.06f), right, Y, n, new(0.02f, 0.05f, 0.03f)); m.Oriented(At(e * half / 2f, 0.14f, 0.052f), right, Y, n, new(half / 2f - 0.05f, 0.11f, 0.004f)); }
-        ExitSign(At(0f, h + 0.46f, 0.1f), n);
+        ExitSign(At(0f, sign > 0f ? sign : h + 0.46f, before), n);
     }
 
     void ExitSign(Vector3 at, Vector3 n)
@@ -185,13 +185,13 @@ sealed class Hall : Builder
         for (int row = 0; row < CinemaPlan.Rows; row++)
         {
             float z = CinemaPlan.RowZ(row), y = CinemaPlan.RowY(row), wall = CinemaPlan.ArchAt(z + 0.1f).Half + 0.05f; Panelled("row", Mat.Pile, Ground, -mid, mid, z, z + CinemaPlan.RowPitch, y, 8f); Panelled("row", Mat.Pile, Ground, side, wall, z, z + CinemaPlan.RowPitch, y, 8f); Panelled("row", Mat.Pile, Ground, -wall, -side, z, z + CinemaPlan.RowPitch, y, 8f);
-            float next = row + 1 < CinemaPlan.Rows ? CinemaPlan.RowY(row + 1) : 0f, e = z + CinemaPlan.RowPitch; foreach (var (a, b) in new[] { (-mid, mid), (side, wall), (-wall, -side) }) { On(Mat.Pile, Ground); m.Flat(new(b, next, e), new(a, next, e), new(a, y, e), new(b, y, e), Z); On(Mat.Brass, OldGold); m.Box(new(a, y - 0.035f, e - 0.03f), new(b, y + 0.004f, e + 0.006f), 0f, Model.Side.Top | Model.Side.Front | Model.Side.Left | Model.Side.Right); }
+            float next = row + 1 < CinemaPlan.Rows ? CinemaPlan.RowY(row + 1) : 0f, e = z + CinemaPlan.RowPitch; foreach (var (a, b) in new[] { (-mid, mid), (side, wall), (-wall, -side) }) { On(Mat.Pile, Ground); m.Flat(new(b, next, e), new(a, next, e), new(a, y, e), new(b, y, e), Z); On(Mat.Brass, OldGold); m.Box(new(a - 0.002f, y - 0.035f, e - 0.03f), new(b + 0.002f, y + 0.004f, e + 0.006f), 0f, Model.Side.Top | Model.Side.Front | Model.Side.Left | Model.Side.Right); }
         }
         // Down at the front: carpet again, and a border along the stage
         float w = A[4].Half; On(Mat.Carpet); m.Panel("front", new(-w, 0f, F), X * (2f * w), Z * (CinemaPlan.StageFront - F), 10f);
         On(Mat.Brass, Gold); Inlay(new(-w, F + 0.35f), new(w, F + 0.35f), 0f, 0.05f); Inlay(new(-w, 41.1f), new(w, 41.1f), 0f, 0.05f); Inlay(new(-w, 41.25f), new(w, 41.25f), 0f, 0.02f);
         // The wall behind the last row, to lean on
-        foreach (var (a, b) in new[] { (-mid, mid), (side, h0), (-h0, -side) }) { float z0 = T - 0.12f, z1 = T + 0.06f, h = D + 1.35f; On(Mat.Walnut, Walnut); m.Box(new(a, D, z0), new(b, h - 0.04f, z1), 0.012f); On(Mat.Noir); m.Box(new(a, D, z0 - 0.012f), new(b, D + 0.14f, z0), 0f, Model.Side.All & ~(Model.Side.Front | Model.Side.Bottom)); On(Mat.Leather, Rgb(120, 20, 30)); m.Tube([new(a, h - 0.02f, (z0 + z1) / 2f), new(b, h - 0.02f, (z0 + z1) / 2f)], 0.095f, 10, false, true); On(Mat.Brass, Gold); m.Box(new(a, D + 1.12f, z0 - 0.015f), new(b, D + 1.15f, z0), 0f, Model.Side.All & ~Model.Side.Front); int n = (int)((b - a) / 1.3f); for (int k = 0; k <= n; k++) m.Box(new(a + (b - a) * k / n - 0.02f, D + 0.14f, z0 - 0.015f), new(a + (b - a) * k / n + 0.02f, D + 1.12f, z0), 0f); }
+        foreach (var (a, b) in new[] { (-mid, mid), (side, h0), (-h0, -side) }) { float z0 = T - 0.12f, z1 = T + 0.06f, h = D + 1.35f; On(Mat.Walnut, Walnut); m.Box(new(a, D, z0), new(b, h - 0.04f, z1), 0.012f); On(Mat.Noir); m.Box(new(a, D, z0 - 0.012f), new(b, D + 0.14f, z0), 0f, Model.Side.All & ~(Model.Side.Front | Model.Side.Bottom)); On(Mat.Leather, Rgb(120, 20, 30)); m.Tube([new(a - 0.003f, h - 0.02f, (z0 + z1) / 2f), new(b + 0.003f, h - 0.02f, (z0 + z1) / 2f)], 0.095f, 10, false, true); On(Mat.Brass, Gold); m.Box(new(a, D + 1.12f, z0 - 0.015f), new(b, D + 1.15f, z0), 0f, Model.Side.All & ~Model.Side.Front); int n = (int)((b - a) / 1.3f); for (int k = 0; k <= n; k++) m.Box(new(a + (b - a) * k / n - 0.02f, D + 0.14f, z0 - 0.015f), new(a + (b - a) * k / n + 0.02f, D + 1.12f, z0), 0f); }
     }
 
     void Aisle(int s)
@@ -204,7 +204,7 @@ sealed class Hall : Builder
             // The ramp is a slope, the rows are steps: what stands out between them, on one side or the other
             for (int row = 0; row <= CinemaPlan.Rows; row++)
             {
-                float za = MathF.Max(CinemaPlan.RowZ(row), from), zb = MathF.Min(CinemaPlan.RowZ(row) + CinemaPlan.RowPitch, to), y = row < CinemaPlan.Rows ? CinemaPlan.RowY(row) : 0f; if (zb <= za) continue;
+                float start = CinemaPlan.Terraces + row * CinemaPlan.RowPitch, za = MathF.Max(start, from), zb = MathF.Min(start + CinemaPlan.RowPitch, to), y = row < CinemaPlan.Rows ? CinemaPlan.RowY(row) : 0f; if (zb <= za) continue;
                 float zero = from + (D - y) * CinemaPlan.RowPitch / CinemaPlan.RowDrop, cut = Math.Clamp(zero, za, zb); On(Mat.Walnut, DarkWalnut); m.Split = 0f; Vector3 V(float yy, float z) => new(ex, yy, z);
                 if (cut - za > 0.01f) m.Flat(V(y, za), V(y, cut), V(CinemaPlan.RampY(cut), cut), V(CinemaPlan.RampY(za), za), X * e);        // the ramp is higher: seen from the row
                 if (zb - cut > 0.01f && row < CinemaPlan.Rows) m.Flat(V(CinemaPlan.RampY(cut), cut), V(CinemaPlan.RampY(zb), zb), V(y, zb), V(y, cut), X * -e);  // the row is higher: seen from the aisle
@@ -217,12 +217,7 @@ sealed class Hall : Builder
 
     void AllSeats()
     {
-        for (int row = 0; row < CinemaPlan.Rows; row++)
-        {
-            float z = CinemaPlan.RowZ(row), y = CinemaPlan.RowY(row); int aside = CinemaPlan.SeatsAside(row);
-            Row(z, y, aside);
-        }
-        foreach (var (z, y) in Gallery) Row(z, y, CinemaPlan.SeatsAside(0));
+        for (int row = 0; row < CinemaPlan.Rows + CinemaPlan.BalconyRows; row++) Row(CinemaPlan.RowZ(row), CinemaPlan.RowY(row), CinemaPlan.SeatsAside(row));
         void Row(float z, float y, int aside)
         {
             float p = CinemaPlan.SeatPitch, left = -CinemaPlan.SeatsMiddle * p / 2f, side = CinemaPlan.SideFrom + 0.1f;
@@ -309,39 +304,45 @@ sealed class Hall : Builder
         float h0 = A[0].Half; const float d = CinemaPlan.PassDoorHalf, h = CinemaPlan.PassDoorHeight; Vector4 Hole(float x, float top) => new(h0 - x - d, 0f, h0 - x + d, top);
         On(Mat.Walnut, Walnut); m.Panel("back foot", new(h0, D, 0f), X * (-2f * h0), Y * 1.25f, 9f, Hole(AX, 1.25f), Hole(-AX, 1.25f)); On(Mat.Damask, Silk); m.Panel("back silk", new(h0, D + 1.25f, 0f), X * (-2f * h0), Y * (Under - D - 1.25f), 9f, Hole(AX, h - 1.25f), Hole(-AX, h - 1.25f));
         On(Mat.Brass, Gold); foreach (var (a, b) in new[] { (-h0, -AX - d - 0.2f), (-AX + d + 0.2f, AX - d - 0.2f), (AX + d + 0.2f, h0) }) { m.Box(new(a, D + 1.23f, 0f), new(b, D + 1.28f, 0.04f), 0.008f, Model.Side.All & ~Model.Side.Back); int n = (int)((b - a) / 1.3f); for (int k = 1; k < n; k++) m.Box(new(a + (b - a) * k / n - 0.015f, D + 0.12f, 0f), new(a + (b - a) * k / n + 0.015f, D + 1.2f, 0.018f), 0f, Model.Side.All & ~Model.Side.Back); }
-        // Over the balcony: the wall with the projectionist's windows
-        On(Mat.Plaster, Model.Dim(Sky[0], 0.75f)); m.Panel("back top", new(h0, Under, 0f), X * (-2f * h0), Y * (A[0].Top - Under), 5f); m.Panel("booth", new(3.4f, 12.6f, 0.4f), X * -6.8f, Y * 3.5f, 8f); foreach (var (a, n) in new[] { (new Vector3(3.4f, 12.6f, 0f), X), (new Vector3(-3.4f, 12.6f, 0.4f), -X) }) m.Flat(a, a + (n.X > 0f ? Z : -Z) * 0.4f, a + (n.X > 0f ? Z : -Z) * 0.4f + Y * 3.5f, a + Y * 3.5f, n); m.Flat(new(-3.4f, 12.6f, 0f), new(3.4f, 12.6f, 0f), new(3.4f, 12.6f, 0.4f), new(-3.4f, 12.6f, 0.4f), -Y); m.Flat(new(-3.4f, 16.1f, 0f), new(3.4f, 16.1f, 0f), new(3.4f, 16.1f, 0.4f), new(-3.4f, 16.1f, 0.4f), Y);
+        // Over the balcony: the wall with the projectionist's windows. Their room stands out from it, and the crown goes around its foot
+        const float room = 3.4f, outOf = 0.4f, foot = BackTop - 0.3f, high = 16.1f - foot; On(Mat.Plaster, Model.Dim(Sky[0], 0.75f)); m.Panel("back top", new(h0, BackTop, 0f), X * (-2f * h0), Y * (A[0].Top - BackTop), 5f); m.Panel("booth", new(room, foot, outOf), X * (-2f * room), Y * high, 8f); m.Panel("booth right", new(room, foot, 0f), Z * outOf, Y * high, 8f); m.Panel("booth left", new(-room, foot, outOf), Z * -outOf, Y * high, 8f); m.Panel("booth under", new(-room, foot, 0f), Z * outOf, X * (2f * room), 8f); m.Flat(new(-room, 16.1f, 0f), new(room, 16.1f, 0f), new(room, 16.1f, outOf), new(-room, 16.1f, outOf), Y);
+        Vector3[] around = [X, Z, -X]; On(Mat.Brass, Gold); m.Moulding([new(room, BackTop, 0f), new(room, BackTop, outOf), new(-room, BackTop, outOf), new(-room, BackTop, 0f)], false, Y, i => around[i], CrownLine);
+        // The crown's top, for spectators
+        const float o = 0.14f; foreach (var (xa, xb, za, zb) in new[] { (-h0, -room, 0f, o), (room, h0, 0f, o), (-room - o, -room, o, outOf), (room, room + o, o, outOf), (-room - o, room + o, outOf, outOf + o) }) m.Flat(new(xa, BackTop - 0.001f, za), new(xb, BackTop - 0.001f, za), new(xb, BackTop - 0.001f, zb), new(xa, BackTop - 0.001f, zb), Y);
         foreach (var (x, w, hh) in new[] { (0f, 0.55f, 0.42f), (-2.1f, 0.34f, 0.3f), (2.1f, 0.34f, 0.3f) }) { var c = new Vector3(x, CinemaPlan.ProjectorY, 0.4f); On(Mat.Brass, Gold); m.Tube([c + new Vector3(-w, -hh, 0.02f), c + new Vector3(w, -hh, 0.02f), c + new Vector3(w, hh, 0.02f), c + new Vector3(-w, hh, 0.02f)], 0.035f, 7, true); On(Mat.Paint, Rgb(8, 8, 10)); m.Picture(c + new Vector3(w, -hh, 0.008f), X * (-2f * w), Y * (2f * hh), Vector4.Zero); if (x == 0f) { On(Mat.Paint, Iron); m.Rod(c, c + Z * 0.16f, 0.17f, 16, true); m.Shining(White, 2.4f, Shine.Flicker); m.Lathe(c + Z * 0.162f, Z, [new(0.15f, 0f), new(0f, 0.02f)], 16); } else { m.Shining(Rgb(255, 170, 90), 0.3f); m.Picture(c + new Vector3(w * 0.96f, -hh * 0.96f, 0.012f), X * (-1.92f * w), Y * (1.92f * hh), Vector4.Zero); } On(Mat.Glass); }
         m.Places.Add(("projector", new(0f, CinemaPlan.ProjectorY, CinemaPlan.ProjectorZ), Z, default));
         // The passages' mouths: a pelmet, velvet to both sides, and the way out in red
         foreach (int s in new[] { -1, 1 })
         {
-            float cx = s * AX; On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.Box(new(MathF.Min(cx + e * d, cx + e * (d + 0.16f)), D, -0.02f), new(MathF.Max(cx + e * d, cx + e * (d + 0.16f)), D + h + 0.16f, 0.09f), 0.02f); m.Box(new(cx - d, D + h, -0.02f), new(cx + d, D + h + 0.16f, 0.09f), 0.02f); Mouth(new(cx, D, -0.2f), Z); ExitSign(new(cx, D + h + 0.52f, 0.12f), Z);
+            float cx = s * AX; On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.Box(new(MathF.Min(cx + e * d, cx + e * (d + 0.16f)), D, -0.02f), new(MathF.Max(cx + e * d, cx + e * (d + 0.16f)), D + h + 0.16f, 0.09f), 0.02f); m.Box(new(cx - d, D + h, -0.02f), new(cx + d, D + h + 0.16f, 0.09f), 0.02f); Mouth(new(cx, D, -0.2f), Z, d, h, Rgb(140, 14, 26)); ExitSign(new(cx, D + h + 0.52f, 0.12f), Z);
         }
+        BalconyWall();
         // Between them, the house's crest and a lamp to each side of it
         var crest = new Vector3(0f, D + 2.55f, 0f); On(Mat.Brass, Gold); m.Lathe(crest, Z, [new(0.98f, 0f), new(0.98f, 0.06f), new(0.9f, 0.1f), new(0.84f, 0.07f), new(0.84f, 0.03f)], 40); On(Mat.Print); m.Split = 0f; var uv = art.Print("crest"); m.Fill(Outline.Of(Outline.Circle(36, 0.85f)), p => crest + new Vector3(-p.X, p.Y, 0.03f), Z); Remap(uv, 0.85f); m.Split = 1.4f; foreach (float x in new[] { -2.6f, 2.6f }) Sconce(new(x, D + 2.5f, 0f), Z, 0.8f, 3f, null, Shine.House); foreach (float x in new[] { -16.9f, -11.6f, 11.6f, 16.9f }) Sconce(new(x, D + 2.4f, 0f), Z, 0.8f, 3f, null, Shine.House);
         Poster("overtime", new(-14.2f, D + 2.45f, 0f), -X, 1.8f, null, false, 0.3f); Poster("penguin", new(14.2f, D + 2.45f, 0f), -X, 1.8f, null, false, 0.3f);
+    }
+
+    const float BackTop = CinemaPlan.Upstairs + 3.13f;
+
+    /// <summary>Behind the balcony's last row: the same walls as downstairs, on the left the way to the lounge, on the right a door that stays shut. Its lamps are low and stay on.</summary>
+    void BalconyWall()
+    {
+        float h0 = A[0].Half; const float up = CinemaPlan.Upstairs, x = CinemaPlan.BalconyDoorX, d = CinemaPlan.BalconyDoorHalf, h = CinemaPlan.BalconyDoorHeight, shut = 0.95f, high = 2.35f; Panelling("balcony back", new(h0, up, 0f), new(-h0, up, 0f), D + BackTop - up, Silk, new Vector4(h0 - x - d, 0f, h0 - x + d, h), new Vector4(h0 + x - shut, 0f, h0 + x + shut, high));
+        On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.Box(new(x + e * (d - 0.004f), up, -0.02f), new(x + e * (d + 0.13f), up + h + 0.13f, 0.1f), 0.018f); m.Box(new(x - d, up + h - 0.004f, -0.02f), new(x + d, up + h + 0.13f, 0.1f), 0.018f); ExitSign(new(x, up + h + 0.4f, 0.12f), Z); ExitDoor(new(-x, up, 0f), Z, shut, high, h + 0.4f, 0.12f);
+        foreach (float at in new[] { -16.6f, -11.9f, -3.9f, 3.9f, 11.9f, 16.6f }) Dim(new(at, up + 2.05f, 0f), Z, 0.6f); foreach (var (film, at) in new[] { ("blue line", -14.25f), ("save me", 14.25f), ("ghost", -1.6f), ("twister", 1.6f) }) Poster(film, new(at, up + 2.0f, 0f), -X, 1.35f, null, false, 0.3f);
+        Painted("est", new(0f, up + 2.05f, 0.012f), -X, Y, 0.12f, Gold);
+        // Until the film starts, a line of light under the crown shows the way behind the seats
+        foreach (var (a, b) in new[] { (0.4f - h0, -3.75f), (-3.3f, 3.3f), (3.75f, h0 - 0.4f) })
+        {
+            const float y = BackTop - 0.36f; var c = new Vector3((a + b) / 2f, y, 0.17f); On(Mat.Brass, Gold); m.Oriented(c, X, Y, Z, new((b - a) / 2f, 0.035f, 0.05f), 0.01f); int arms = (int)MathF.Ceiling((b - a - 0.6f) / 1.9f); for (int k = 0; k <= arms; k++) { float at = a + 0.3f + (b - a - 0.6f) * k / arms; m.Beam(new(at, y, 0f), new(at, y, 0.13f), 0.03f, 0.03f); }
+            m.Shining(WarmGlow, 1.5f, Shine.House); m.Oriented(c - Y * 0.036f, X, Y, Z, new((b - a) / 2f - 0.02f, 0.004f, 0.036f), 0f, Model.Side.Bottom); lamps.Add(Lamp.Panel(zone, c - Y * 0.05f, X * ((b - a) / 2f), Z * 0.036f, L(Rgb(255, 200, 134), 17f)));
+        }
     }
 
     /// <summary>A flat round piece just made: its coordinates onto a print.</summary>
     void Remap(Vector4 uv, float radius)
     {
         var part = m.Parts[(zone, Mat.Print, m.Own)]; for (int i = part.Vertices.Count - 1; i >= 0; i--) { var v = part.Vertices[i]; if (MathF.Abs(v.P.Z - 0.03f) > 0.001f) break; float a = (v.Uv.X * Model.Tile[Mat.Print] / radius + 1f) / 2f, b = (v.Uv.Y * Model.Tile[Mat.Print] / radius + 1f) / 2f; v.Uv = new(uv.X + (uv.Z - uv.X) * a, uv.Y + (uv.W - uv.Y) * b); part.Vertices[i] = v; }
-    }
-
-    /// <summary>Velvet tied back to both sides of a way through, under a pelmet. n: the side it is seen from.</summary>
-    void Mouth(Vector3 foot, Vector3 n)
-    {
-        const float d = CinemaPlan.PassDoorHalf, h = CinemaPlan.PassDoorHeight; var red = Rgb(140, 14, 26); foreach (int e in new[] { -1, 1 })
-        {
-            // Falls from the top, is caught at the side, opens again below
-            Vector3 P(float u, float v)
-            {
-                float y = h * v, open = v > 0.42f ? 0.12f + 0.62f * MathF.Pow((v - 0.42f) / 0.58f, 0.8f) : 0.12f + 0.16f * MathF.Pow((0.42f - v) / 0.42f, 0.7f); float x = d - (d * open) * u, fold = MathF.Sin(u * MathF.Tau * 5f + v * 1.4f) * (0.05f + 0.05f * (1f - open)); return foot + new Vector3(e * x, y, fold);
-            }
-            On(Mat.Velvet, red); m.Split = 0f; m.BothSides(() => m.Sheet(40, 12, P, new(3f, 7f), false, n)); On(Mat.Brass, Gold); m.Tube(Enumerable.Range(0, 9).Select(i => { float a = MathF.PI * i / 8f; return foot + new Vector3(e * (d - 0.24f * MathF.Sin(a)), h * 0.42f + 0.05f * MathF.Cos(a * 2f), 0.13f * MathF.Cos(a)); }).ToArray(), 0.022f, 7); m.Split = 1.4f;
-        }
-        On(Mat.Velvet, red); m.Split = 0f; foreach (int e in new[] { -1, 1 }) m.BothSides(() => m.Sheet(60, 3, (u, v) => foot + new Vector3((u * 2f - 1f) * d, h - 0.42f + 0.42f * v - 0.09f * (1f - v) * MathF.Abs(MathF.Sin(u * MathF.PI * 5f)), e * (0.12f + 0.025f * MathF.Sin(u * MathF.Tau * 20f))), new(9f, 1.2f), false, Z * e)); On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.BothSides(() => m.Sheet(60, 1, (u, v) => foot + new Vector3((u * 2f - 1f) * d, h - 0.47f + 0.06f * v - 0.09f * MathF.Abs(MathF.Sin(u * MathF.PI * 5f)), e * (0.122f + 0.025f * MathF.Sin(u * MathF.Tau * 20f))), new(20f, 0.3f), false, Z * e)); m.Split = 1.4f;
     }
 
     /// <summary>A rounded moulding along a straight line, with its own piece of the light map. The outline: how far out, how far up.</summary>
@@ -358,7 +359,7 @@ sealed class Hall : Builder
     void Balcony()
     {
         float h0 = A[0].Half; On(Mat.Plaster, Rgb(196, 158, 112)); m.Panel("soffit", new(-h0, Under, Edge), X * (2f * h0), Z * -Edge, 8f);
-        On(Mat.Plaster, Rgb(224, 190, 140)); Bulge("balcony foot", new(h0, Under, Edge), -X, 2f * h0, Z, [new(-0.7f, 0f), new(-0.66f, -0.06f), new(-0.58f, -0.12f), new(-0.35f, -0.17f), new(-0.1f, -0.2f), new(0.02f, -0.185f), new(0.07f, -0.14f), new(0.09f, -0.08f)], 12f); On(Mat.Brass, Gold); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.09f, -0.08f), new(0.13f, -0.06f), new(0.13f, 0.02f), new(0.06f, 0.05f)]); On(Mat.Plaster, Rgb(224, 190, 140)); Bulge("balcony", new(h0, Under, Edge), -X, 2f * h0, Z, [new(0.06f, 0.05f), new(0.10f, 0.18f), new(0.14f, 0.33f), new(0.18f, 0.48f), new(0.2f, 0.62f), new(0.215f, 0.77f), new(0.21f, 0.92f), new(0.18f, 1.06f), new(0.13f, 1.2f), new(0.05f, 1.36f)], 16f); On(Mat.Brass, Gold); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.05f, 1.36f), new(0.12f, 1.4f), new(0.12f, 1.46f), new(0.04f, 1.5f)]); On(Mat.Velvet, Rgb(140, 14, 26)); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.04f, 1.5f), new(0.09f, 1.58f), new(0.07f, 1.67f), new(-0.02f, 1.71f), new(-0.14f, 1.68f), new(-0.16f, 1.5f), new(-0.16f, 0f)]);
+        On(Mat.Plaster, Rgb(224, 190, 140)); Bulge("balcony foot", new(h0, Under, Edge), -X, 2f * h0, Z, [new(-0.7f, 0f), new(-0.66f, -0.06f), new(-0.58f, -0.12f), new(-0.35f, -0.17f), new(-0.1f, -0.2f), new(0.02f, -0.185f), new(0.07f, -0.14f), new(0.09f, -0.08f)], 12f); On(Mat.Brass, Gold); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.09f, -0.08f), new(0.13f, -0.06f), new(0.13f, 0.02f), new(0.06f, 0.05f)]); On(Mat.Plaster, Rgb(224, 190, 140)); Bulge("balcony", new(h0, Under, Edge), -X, 2f * h0, Z, [new(0.06f, 0.05f), new(0.10f, 0.18f), new(0.14f, 0.33f), new(0.18f, 0.48f), new(0.2f, 0.62f), new(0.215f, 0.77f), new(0.21f, 0.92f), new(0.18f, 1.06f), new(0.13f, 1.2f), new(0.05f, 1.36f)], 16f); On(Mat.Brass, Gold); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.05f, 1.36f), new(0.12f, 1.4f), new(0.12f, 1.46f), new(0.04f, 1.5f)]); On(Mat.Velvet, Rgb(140, 14, 26)); m.Moulding([new(h0, Under, Edge), new(-h0, Under, Edge)], false, Y, _ => Z, [new(0.04f, 1.5f), new(0.09f, 1.58f), new(0.07f, 1.67f), new(-0.02f, 1.71f), new(-0.14f, 1.68f), new(-0.16f, 1.5f), new(-0.16f, 1.3f)]);
         // Fans in gold along its front, a lamp under each
         const int fans = 24; float step = 2f * (h0 - 0.5f) / fans; for (int i = 0; i < fans; i++)
         {
@@ -367,16 +368,25 @@ sealed class Hall : Builder
         }
         // Bowls of milk glass under it
         foreach (float x in new[] { -15.6f, -10.4f, -5.2f, 0f, 5.2f, 10.4f, 15.6f }) { var c = new Vector3(x, Under, 2.3f); On(Mat.Brass, Gold); m.Lathe(c, -Y, [new(0.62f, 0f), new(0.62f, 0.05f), new(0.55f, 0.08f), new(0.48f, 0.04f)], 28); m.Split = 0f; m.Shining(WarmGlow, 1.3f, Shine.House); m.Lathe(c, -Y, [new(0.48f, 0.03f), new(0.42f, 0.1f), new(0.26f, 0.16f), new(0f, 0.19f)], 20); m.Split = 1.4f; m.Halo(c - Y * 0.2f, 1.1f, WarmGlow, 0.22f, Shine.House); lamps.Add(Lamp.Bulb(zone, c - Y * 0.32f, 0.22f, L(WarmGlow, 26f))); On(Mat.Brass, OldGold); for (int k = 0; k < 10; k++) { float a = MathF.Tau * k / 10f; var e = new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)); m.Beam(c + e * 0.66f - Y * 0.01f, c + e * (k % 5 == 0 ? 1.5f : 1.0f) - Y * 0.01f, 0.035f, 0.02f); } }
-        // Up on it: two rows in steps, carpet, and a strip of brass on each edge
-        float z0 = 0f; for (int i = Gallery.Length - 1; i >= 0; i--)
+        // Up on it: the last row and the way behind it, and lower the front row. In the aisles three steps lead down
+        const float back = CinemaPlan.Upstairs, low = CinemaPlan.BalconyFront, zf = CinemaPlan.BalconyFrontZ, zs = CinemaPlan.BalconyStepsFrom, run = CinemaPlan.BalconyStepIn, down = (back - low) / 3f, inside = Edge - 0.16f, mid = CinemaPlan.MiddleHalf, aside = CinemaPlan.SideFrom;
+        Panelled("gallery back", Mat.Carpet, Vector4.One, -h0, h0, 0f, zs, back, 9f); Panelled("gallery front", Mat.Carpet, Vector4.One, -h0, h0, zf, inside + 0.02f, low, 9f);
+        foreach (var (a, b) in new[] { (-h0, -aside), (-mid, mid), (aside, h0) }) { Panelled("gallery edge", Mat.Carpet, Vector4.One, a, b, zs, zf, back, 9f); On(Mat.Pile, Ground); m.Flat(new(b, low, zf), new(a, low, zf), new(a, back, zf), new(b, back, zf), Z); On(Mat.Brass, OldGold); m.Box(new(a, back - 0.035f, zf - 0.03f), new(b, back + 0.004f, zf + 0.006f), 0f, Model.Side.Top | Model.Side.Front | Model.Side.Left | Model.Side.Right); }
+        foreach (int s in new[] { -1, 1 })
         {
-            var (z, y) = Gallery[i]; float to = i > 0 ? Gallery[i - 1].z : Edge - 0.15f, under = i > 0 ? Gallery[i - 1].y : Under; Panelled("gallery", Mat.Carpet, Vector4.One, -h0, h0, z0, to, y, 6f); On(Mat.Pile, Ground); m.Flat(new(h0, under, to), new(-h0, under, to), new(-h0, y, to), new(h0, y, to), Z);
-            if (i > 0) { On(Mat.Brass, OldGold); m.Box(new(-h0, y - 0.035f, to - 0.03f), new(h0, y + 0.004f, to + 0.006f), 0f, Model.Side.Top | Model.Side.Front); } z0 = to;
+            float x0 = s * AX - AH, x1 = s * AX + AH; for (int k = 0; k < 3; k++)
+            {
+                float z = zs + k * run, y = back - k * down; On(Mat.Pile, Ground); m.Flat(new(x1, y - down, z), new(x0, y - down, z), new(x0, y, z), new(x1, y, z), Z); if (k < 2) Panelled("gallery step", Mat.Carpet, Vector4.One, x0, x1, z, z + run, y - down, 12f);
+                On(Mat.Brass, Gold); m.Box(new(x0, y - 0.03f, z - 0.045f), new(x1, y + 0.004f, z + 0.006f), 0.003f, Model.Side.Top | Model.Side.Front); m.Shining(WarmGlow, 1.1f, Shine.Aisle); m.Split = 0f; m.Box(new(x0 + 0.12f, y - 0.052f, z), new(x1 - 0.12f, y - 0.036f, z + 0.004f), 0f, Model.Side.Front | Model.Side.Bottom); m.Split = 1.4f; Strip(new(x0 + 0.12f, y - 0.05f, z + 0.03f), new(x1 - 0.12f, y - 0.05f, z + 0.03f), Vector3.Normalize(new(0f, -0.8f, 0.6f)), 0.012f, WarmGlow, 9f, Lamp.Group.Always);
+                if (k < 2) foreach (int e in new[] { -1, 1 }) { float x = e < 0 ? x0 : x1; On(Mat.Walnut, DarkWalnut); m.Flat(new(x, y - down, z), new(x, y - down, z + run), new(x, back, z + run), new(x, back, z), X * -e); }
+            }
+            foreach (int e in new[] { -1, 1 }) { float x = s * AX + e * AH; On(Mat.Brass, OldGold); m.Box(new(x - 0.02f, back - 0.03f, zs), new(x + 0.02f, back + 0.004f, zf), 0f, Model.Side.All & ~Model.Side.Bottom); }
         }
+        // The parapet from inside: walnut below the velvet, a rail for the feet
+        On(Mat.Walnut, Walnut); m.Panel("gallery parapet", new(-h0, low, inside), X * (2f * h0), Y * 0.86f, 9f); On(Mat.Noir); m.Box(new(-h0, low, inside - 0.03f), new(h0, low + 0.13f, inside), 0.006f, Model.Side.Back | Model.Side.Top); On(Mat.Walnut, DarkWalnut); m.Box(new(-h0, low + 0.83f, inside - 0.045f), new(h0, low + 0.9f, inside), 0.008f, Model.Side.Back | Model.Side.Top | Model.Side.Bottom); On(Mat.Brass, Gold); m.Box(new(-h0, low + 0.9f, inside - 0.03f), new(h0, low + 0.92f, inside), 0f, Model.Side.Back | Model.Side.Top);
+        int bays = 30; for (int k = 0; k < bays; k++) { float w = 2f * h0 / bays, c = -h0 + (k + 0.5f) * w; On(Mat.Walnut, Rgb(112, 64, 36)); m.Oriented(new(c, low + 0.47f, inside - 0.008f), X, Y, Z, new(w / 2f - 0.12f, 0.24f, 0.008f), 0.006f, Model.Side.All & ~Model.Side.Front); On(Mat.Brass, OldGold); foreach (var (dx, dy, hx, hy) in new[] { (0f, 0.275f, w / 2f - 0.085f, 0.006f), (0f, -0.275f, w / 2f - 0.085f, 0.006f), (w / 2f - 0.085f, 0f, 0.006f, 0.275f), (-w / 2f + 0.085f, 0f, 0.006f, 0.275f) }) m.Oriented(new(c + dx, low + 0.47f + dy, inside - 0.005f), X, Y, Z, new(hx, hy, 0.005f), 0f, Model.Side.All & ~Model.Side.Front); if (k % 3 == 0) { m.Oriented(new(c - w / 2f, low + 0.16f, inside - 0.06f), X, Y, Z, new(0.012f, 0.012f, 0.05f), 0f); } }
+        On(Mat.Brass, Gold); m.Rod(new(-h0, low + 0.16f, inside - 0.11f), new(h0, low + 0.16f, inside - 0.11f), 0.018f, 8);
     }
-
-    /// <summary>The rows on the balcony, the front one first: where they begin, and how high.</summary>
-    static readonly (float z, float y)[] Gallery = [(3.72f, Under + 0.42f), (1.4f, Under + 0.92f)];
 
     // ---- passages ----
 
@@ -391,7 +401,7 @@ sealed class Hall : Builder
             foreach (float z in new[] { -5.7f, -1.3f }) Dim(new(x, D + 2.15f, z), n, 0.55f); Poster((s, e) switch { (-1, -1) => "deep freeze", (-1, 1) => "hat trick", (1, -1) => "first check", _ => "save me" }, new(x, D + 2.2f, -3.5f), right, 1.55f, null, false, 0.55f);
         }
         // Both ends: what is left of the wall beside the way through
-        foreach (var (z, n) in new[] { (z0 + 0.4f, Z), (-0.4f, -Z) }) { var right = Right(n); On(Mat.Damask, silk); m.Panel("passage end", new Vector3(cx, D, z) - right * CinemaPlan.PassHalf, right * (2f * CinemaPlan.PassHalf), Y * h, 9f, new Vector4(CinemaPlan.PassHalf - d, 0f, CinemaPlan.PassHalf + d, dh)); On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.Oriented(new Vector3(cx + e * (d + 0.05f), D + dh / 2f, z) + n * 0.015f, right, Y, n, new(0.05f, dh / 2f, 0.03f), 0.008f); m.Oriented(new Vector3(cx, D + dh + 0.05f, z) + n * 0.015f, right, Y, n, new(d + 0.1f, 0.05f, 0.03f), 0.008f); }
+        foreach (var (z, n) in new[] { (z0 + 0.4f, Z), (-0.4f, -Z) }) { var right = Right(n); On(Mat.Damask, silk); m.Panel("passage end", new Vector3(cx, D, z) - right * CinemaPlan.PassHalf, right * (2f * CinemaPlan.PassHalf), Y * h, 9f, new Vector4(CinemaPlan.PassHalf - d, 0f, CinemaPlan.PassHalf + d, dh)); On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.Oriented(new Vector3(cx + e * (d + 0.048f), D + dh / 2f, z) + n * 0.015f, right, Y, n, new(0.052f, dh / 2f, 0.03f), 0.008f); m.Oriented(new Vector3(cx, D + dh + 0.048f, z) + n * 0.015f, right, Y, n, new(d + 0.1f, 0.052f, 0.03f), 0.008f); }
         foreach (float z in new[] { z0, -0.4f }) { On(Mat.Walnut, DarkWalnut); foreach (int e in new[] { -1, 1 }) { var n = X * -e; m.Flat(new(cx + e * d, D, z), new(cx + e * d, D, z + 0.4f), new(cx + e * d, D + dh, z + 0.4f), new(cx + e * d, D + dh, z), n); } m.Flat(new(cx - d, D + dh, z), new(cx + d, D + dh, z), new(cx + d, D + dh, z + 0.4f), new(cx - d, D + dh, z + 0.4f), -Y); }
         // Three small stars in the ceiling
         foreach (float z in new[] { -5.6f, -3.5f, -1.4f }) { var c = new Vector3(cx, D + h, z); On(Mat.Brass, Gold); m.Lathe(c, -Y, [new(0.2f, 0f), new(0.2f, 0.03f), new(0.12f, 0.05f), new(0.115f, 0.028f)], 16); m.Shining(WarmGlow, 1.6f, Shine.Aisle); m.Split = 0f; m.Lathe(c, -Y, [new(0.12f, 0.03f), new(0f, 0.05f)], 14); m.Split = 1.4f; m.Halo(c - Y * 0.08f, 0.4f, WarmGlow, 0.25f, Shine.Aisle, 0f, -Y); lamps.Add(Lamp.Disc(zone, c - Y * 0.07f, -Y, 0.11f, L(WarmGlow, 46f)).As(Lamp.Group.Always)); }

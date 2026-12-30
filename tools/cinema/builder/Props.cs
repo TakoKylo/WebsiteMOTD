@@ -116,6 +116,19 @@ abstract partial class Builder
             float f = v * rows; int i = Math.Clamp((int)f, 0, rows - 1); float t = f - i; var c = Vector3.Lerp(at[i], at[i + 1], t); var q = Vector3.Lerp(size[i], size[i + 1], t); Vector3 T(int k) => at[Math.Min(rows, k + 1)] - at[Math.Max(0, k - 1)]; var along = Vector3.Normalize(Vector3.Lerp(T(i), T(i + 1), t)); var up = Vector3.Normalize(Vector3.Cross(along, across)); float a = u * MathF.Tau; return s.P(c + across * (MathF.Cos(a) * q.X) + up * (MathF.Sin(a) * q.Y));
         }, new(1f, 1f), false, default, true); m.Split = split;
     }
+    protected static Vector3 Along(Vector3[] path, float t) { float f = Math.Clamp(t, 0f, 1f) * (path.Length - 1); int i = Math.Min(path.Length - 2, (int)f); return Vector3.Lerp(path[i], path[i + 1], f - i); }
+    protected static float Along(float[] values, float t) { float f = Math.Clamp(t, 0f, 1f) * (values.Length - 1); int i = Math.Min(values.Length - 2, (int)f); return values[i] + (values[i + 1] - values[i]) * (f - i); }
+
+    /// <summary>Round, along a path, as thick at each of its points as it says there. wide, flat: the direction it is broad in, and how thin it is the other way.</summary>
+    protected void Tapered(Vector3[] path, float[] radius, int sides, Vector3 wide, float flat = 1f, int fine = 5)
+    {
+        var p = Smooth(path, fine); m.Sheet(sides, p.Length - 1, (u, v) =>
+        {
+            float a = u * MathF.Tau, r = Along(radius, v); var along = Vector3.Normalize(Along(p, v + 0.02f) - Along(p, v - 0.02f)); var x = Vector3.Normalize(wide - along * Vector3.Dot(wide, along)); var y = Vector3.Cross(along, x);
+            // Its ends are round
+            float end = MathF.Min(v, 1f - v) * (p.Length - 1); r *= end < 1f ? MathF.Sqrt(MathF.Max(0f, 1f - (1f - end) * (1f - end))) : 1f; return Along(p, v) + (x * MathF.Cos(a) + y * (MathF.Sin(a) * flat)) * r;
+        }, new(1.5f, 2f), false, default, true);
+    }
     /// <summary>Sheets made without a hint may face inwards: builds and turns them outwards, away from a middle line (all points' average).</summary>
     protected void Outwards(Action build)
     {

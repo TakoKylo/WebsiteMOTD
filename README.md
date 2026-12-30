@@ -35,6 +35,7 @@ palace where everyone watches the queue together (see _Cinema_ below).
     - [CinemaView.cs](src/Cinema/CinemaView.cs) — what a player sees in place of the rink. Light, sound, doors, screen and so on have a class each.
     - [CinemaSnacks.cs](src/Cinema/CinemaSnacks.cs), [CinemaHands.cs](src/Cinema/CinemaHands.cs) — what the snack bar sells, on the server, and how it looks in the hand.
     - [CinemaPlay.cs](src/Cinema/CinemaPlay.cs) — who plays at which machine. The games themselves are in [Arcade/](src/Cinema/Arcade/).
+    - [CinemaFoosball.cs](src/Cinema/CinemaFoosball.cs), [CinemaBooth.cs](src/Cinema/CinemaBooth.cs), [CinemaTeller.cs](src/Cinema/CinemaTeller.cs) — the foosball table, the photo booth and the fortune teller.
     - [GameModes.cs](src/Cinema/GameModes.cs), [ModeCommand.cs](src/Cinema/ModeCommand.cs) — adding and switching game modes, and `/mode`.
 - **[assets/cinema/](assets/cinema/)** — the cinema's model, light, pictures and sounds, copied into the mod's folder.
 - **[tools/cinema/](tools/cinema/)** — the programs those are made with, and where the pictures, recordings and fonts come from. Not needed to build the mod.
@@ -236,18 +237,22 @@ the MOTD off until you open it yourself.
 
 `/mode cinema` takes everyone on the server from the rink to the Puck Palace, without a reconnect. It works on dedicated servers and in a match or practice you host yourself.
 
-- Players start in the street, on the red carpet. The way in leads under the marquee, through the lobby and down to the hall with its 324 seats.
+- Players start in the street, on the red carpet. The way in leads under the marquee, through the lobby and down to the hall.
+- There are 324 seats in the hall and 60 more on the balcony. The stairs up to it are at the back of the lobby on the left, under the sign.
 - Nobody has a stick. The mouse turns the view all the way round, as in a shooter, and A and D step to the side instead of turning. Sprint, slide and jump work as on the ice. The mouse is as fast as the look sensitivity in the game's settings.
 - Look at a free seat and press the Use key (F) to sit down. Any move key, or jumping, gets you up again. While sitting, the mouse wheel moves the picture closer, and the Look key (right mouse button) turns you back to the screen.
 - The big screen plays the shared queue. Add a film with Ctrl+F2, with `/q <url>`, or at the machine in the lobby. The curtain shuts, the lights go down, and the film begins. The marquee says what is on and who picked it.
 - **Snacks:** look at something on the counter of the snack bar and press F to buy it. There is popcorn, drinks, hot dogs, doughnuts, pretzels and sweets. You carry it in your hand and can take it to your seat. The left mouse button takes a bite or a sip. Hold the button and let go to throw what you have. Popcorn scatters, and a drink leaves a puddle.
 - **Money** is only for the cinema: you come in with $20, and when you have less, you find another dollar every 30 seconds. The games pay up to $3 for a good round.
 - **Games:** the lobby has eight arcade cabinets with three games, a claw machine full of soft toys, and an air hockey table for two, or for one against a robot. F starts a game and leaves it, and everybody else can watch. The five best scores of each arcade game are kept in `config\CinemaScores.txt` on the server.
+- **Foosball** is for up to four: two on each side share the rods, and an empty side is played by the machine. Move the mouse to push and turn the rods, and kick with the left mouse button or Space. The first to 5 wins.
+- **The photo booth** has room for two. W and S change what is behind you, A and D what you wear, and Space takes four photos. The strip comes out at the front, and the latest ones hang on the wall beside the booth. While you look at yours, the left mouse button saves it to `Puck Palace` in your pictures folder.
+- **The All-Seeing Goalie** in the corner tells your fortune when you press F. The card is for everybody to read.
 - Who doesn't want to see films can switch off "Cinema screens" in the overlay's settings. That is a switch of its own: "Level screens" is only about the two at the rink.
 - In the cinema the queue works even on a server that has `queue_enabled` and `screens_enabled` off. `queue_allowed_sites` and `max_item_seconds` still count.
 - The film is at your volume in the hall, faint in the lobby, and silent in the street. The game's own volume sliders are for all other sounds.
 - Spectators fly through the building. Bots walk in, most of them get something at the snack bar, and take a seat.
-- Players without the mod, or with a version from before the cinema, only see an empty rink, and they still turn with A and D. The server tells them in chat what they need.
+- Players without the mod, or with a version from before the cinema, only see an empty rink, and they still turn with A and D. The server tells them in chat what they need. With version 1.3 or 1.4 one can be in the same cinema, but without the balcony, the foosball table, the photo booth and the fortune teller.
 - To start a server in the cinema, set `gameMode` to `cinema` in its `server_config.json`.
 - Other mods with game modes of their own work next to it, and `/mode` lists theirs too. It also works next to OpenWorldPracticeMod, and next to CompetitiveAdjustments with a resized rink.
 

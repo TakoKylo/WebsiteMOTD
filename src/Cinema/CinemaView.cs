@@ -43,7 +43,7 @@ namespace WebsiteMOTD
         private static readonly List<CrowdPosition> emptied = new List<CrowdPosition>();
         private static readonly List<Object> owned = new List<Object>();
         private static Scene scene;
-        private static float drawnFrom, drawnTo;     // see Drawing
+        private static bool sawStreet, sawHall;      // see Drawing
 
         /// <summary>Whether the player is looking at the cinema.</summary>
         public static bool IsUp => palace;
@@ -108,6 +108,9 @@ namespace WebsiteMOTD
             street = Part("Street");
             lobby = Part("Lobby");
             hall = Part("Hall");
+            // A rope before the stairs, for where they lead into a wall
+            var closed = lobby ? lobby.transform.Find("Closed") : null;
+            if (closed) closed.gameObject.SetActive(!Cinema.HasLeftSide);
             PutRinkAway();
             SendCrowdHome();
             RenderPipelineManager.beginCameraRendering += Drawing;
@@ -289,14 +292,17 @@ namespace WebsiteMOTD
         /// </summary>
         private static void ShowRooms()
         {
-            float from = Mathf.Min(CinemaLook.Eye.z, drawnFrom), to = Mathf.Max(CinemaLook.Eye.z, drawnTo);
-            drawnFrom = float.MaxValue;
-            drawnTo = float.MinValue;
+            bool open = CinemaDoors.HallOpen > 0f, toStreet = sawStreet || open || SeesStreet(CinemaLook.Eye), toHall = sawHall || open || SeesHall(CinemaLook.Eye);
+            sawStreet = sawHall = false;
             if (!street || !lobby || !hall) return;
-            bool open = CinemaDoors.HallOpen > 0f;
-            Show(street, from < CinemaPlan.LobbyTo + 1f || open);
-            Show(hall, to > CinemaPlan.Doors || open);
+            Show(street, toStreet);
+            Show(hall, toHall);
         }
+
+        /// <summary>From the lobby, from the stairs, and from the lounge through its window, also from the balcony's door behind that.</summary>
+        private static bool SeesStreet(Vector3 at) => at.z < CinemaPlan.LobbyTo + 1f || at.IsStairwell() || at.IsUpstairs() && at.z < 1.5f && Mathf.Abs(at.x - CinemaPlan.BalconyDoorX) < 3f;
+
+        private static bool SeesHall(Vector3 at) => at.z > CinemaPlan.Doors;
 
         /// <summary>
         /// Where the last picture was really taken from: another mod may have a camera of its own, or move the
@@ -305,9 +311,9 @@ namespace WebsiteMOTD
         private static void Drawing(ScriptableRenderContext context, Camera camera)
         {
             if (camera.cameraType != CameraType.Game || camera.targetTexture) return;
-            float z = camera.transform.position.z;
-            drawnFrom = Mathf.Min(drawnFrom, z);
-            drawnTo = Mathf.Max(drawnTo, z);
+            var at = camera.transform.position;
+            sawStreet |= SeesStreet(at);
+            sawHall |= SeesHall(at);
         }
 
         private static void Show(GameObject part, bool on)
@@ -338,6 +344,7 @@ namespace WebsiteMOTD
             };
             foreach (var solid in CinemaPlan.Solids())
             {
+                if (solid.Kind == CinemaPlan.Kind.Unseen) continue;
                 var part = GameObject.CreatePrimitive(solid.Round ? PrimitiveType.Cylinder : PrimitiveType.Cube);
                 Object.DestroyImmediate(part.GetComponent<Collider>());
                 part.name = solid.Name;

@@ -22,6 +22,7 @@ namespace WebsiteMOTD
         private const float AimReach = CinemaGameMode.SeatReach - 0.3f, AimWithin = 9f;    // metres and degrees
         private const float TakenWithin = 0.45f;
         private const float LookEvery = 0.08f;
+        private const float FlashStrength = 0.55f;
 
         private const string BrowserKeys = "**CTRL + F2**";
 
@@ -31,7 +32,7 @@ namespace WebsiteMOTD
 
         private static readonly Color Gold = new Color(0.95f, 0.76f, 0.42f);
 
-        private static VisualElement root, card, cardWords, stack;
+        private static VisualElement root, card, cardWords, stack, flash;
         private static Pane caption, prompt;
 
         private static bool started;
@@ -44,6 +45,7 @@ namespace WebsiteMOTD
 
         private static int nearSeat = -1;
         private static float nextLook;
+        private static float flashSince = -100f;
 
         /// <summary>One line on the game's glass, that fades in and out.</summary>
         private sealed class Pane
@@ -160,6 +162,9 @@ namespace WebsiteMOTD
             cardWords.style.top = Length.Percent(cardMakesRoom ? -20f : 0f);
         }
 
+        /// <summary>In the photo booth, for one who sits in it.</summary>
+        public static void Flash() => flashSince = Time.unscaledTime;
+
         // ---- every frame ----
 
         private static void Tick()
@@ -185,6 +190,9 @@ namespace WebsiteMOTD
                 screen.Insert(0, root);     // under the game's own menus
             }
             ShowCard(Time.unscaledDeltaTime);
+            float dazzled = up ? FlashStrength * Mathf.Exp((flashSince - Time.unscaledTime) / 0.12f) : 0f;
+            flash.style.display = dazzled > 0.005f ? DisplayStyle.Flex : DisplayStyle.None;
+            flash.style.opacity = dazzled;
             HideRinkDisplays(HidesRink);
 
             bool rehearses = cardUp && cardShade >= 1f, speaks = up && !cardUp && GlobalStateManager.UIPhase == UIPhase.Playing && SettingsManager.ShowGameUserInterface && !MOTDUI.IsAnyOverlayVisible;
@@ -203,6 +211,10 @@ namespace WebsiteMOTD
             rehearsed = false;
             root = new VisualElement { name = "MOTD_Cinema", pickingMode = PickingMode.Ignore };
             PanelTheme.Cover(root);
+            flash = new VisualElement { pickingMode = PickingMode.Ignore };
+            PanelTheme.Cover(flash);
+            flash.style.backgroundColor = Color.white;
+            root.Add(flash);
 
             stack = new VisualElement { pickingMode = PickingMode.Ignore };
             stack.style.position = Position.Absolute;
@@ -261,7 +273,7 @@ namespace WebsiteMOTD
             if (on && !filmWasOn) captionUntil = Time.unscaledTime + CaptionSeconds;
             filmWasOn = on;
             var current = Plugin.Current;
-            if (!on || current == null || Time.unscaledTime > captionUntil || CinemaPlan.RoomAt(CinemaLook.Eye.z) != CinemaPlan.Room.Hall) return null;
+            if (!on || current == null || Time.unscaledTime > captionUntil || !CinemaLook.Eye.IsInHall()) return null;
             string title = CinemaShow.Title;
             if (title == null) return null;     // some pages take a moment to say
             return "Now showing **" + Plain(title) + "**" + (string.IsNullOrEmpty(current.Username) ? "" : ", picked by " + Plain(current.Username));
@@ -296,7 +308,7 @@ namespace WebsiteMOTD
             {
                 var at = body.transform.position;
                 bool pressed = InputUtils.IsGameplayInputAllowed() && InputManager.UseAction.WasPressedThisFrame();
-                if (CinemaPlan.RoomAt(at.z) == CinemaPlan.Room.Hall)
+                if (at.IsInHall())
                 {
                     if (now >= nextLook)
                     {
@@ -326,7 +338,7 @@ namespace WebsiteMOTD
                     if (pressed) Cinema.Ask("take|" + toy);
                     return "{press,press:Use} to pick it up";
                 }
-                string ahead = CinemaPlan.RoomAt(at.z) == CinemaPlan.Room.Hall ? null : Counter(at, pressed, true);
+                string ahead = at.IsInHall() ? null : Counter(at, pressed, true);
                 if (ahead != null) return ahead;
                 string hint = CinemaHands.Hint();
                 if (hint != null) return hint;
@@ -334,7 +346,7 @@ namespace WebsiteMOTD
             else nearSeat = -1;
             if (now < welcomeUntil && CinemaLook.Eye.z < CinemaPlan.LobbyTo)
                 return "Welcome to the Puck Palace. Go on in and find a seat. " + BrowserKeys + " picks what's on";
-            if (CinemaPlan.RoomAt(CinemaLook.Eye.z) == CinemaPlan.Room.Hall) return WhyNoFilm();
+            if (CinemaLook.Eye.IsInHall()) return WhyNoFilm();
             return null;
         }
 
@@ -415,9 +427,11 @@ namespace WebsiteMOTD
         {
             int best = -1;
             float least = AimWithin;
+            bool upstairs = at.IsUpstairs();
             for (int i = 0; i < CinemaPlan.Seats.Length; i++)
             {
                 var seat = CinemaPlan.Seats[i];
+                if (CinemaPlan.IsBalcony(seat.Row) != upstairs) continue;
                 var place = new Vector3(seat.X, seat.Y, seat.Z);
                 if ((place - at).sqrMagnitude > AimReach * AimReach) continue;
                 float off = Vector3.Angle(CinemaLook.Ahead, place + Vector3.up * 0.7f - CinemaLook.Eye) - (i == nearSeat ? 1f : 0f);
@@ -426,7 +440,8 @@ namespace WebsiteMOTD
                 best = i;
             }
             if (best >= 0) return best;
-            int row = CinemaPlan.RowAt(at.z);
+            int row = at.Row();
+            if (row < 0) row = CinemaPlan.Rows + 1;     // behind the balcony's last row
             var ahead = Vector3.ProjectOnPlane(CinemaLook.Ahead, Vector3.up).normalized;
             least = float.MaxValue;
             for (int i = 0; i < CinemaPlan.Seats.Length; i++)
@@ -449,7 +464,8 @@ namespace WebsiteMOTD
             foreach (var body in PlayerRegistry.GetPlayerBodies())
             {
                 if (!body || body.Player && body.Player.IsLocalPlayer) continue;
-                if (Near(body.transform.position, seat.X, seat.Z, TakenWithin)) return true;
+                var at = body.transform.position;
+                if (Near(at, seat.X, seat.Z, TakenWithin) && at.IsUpstairs() == CinemaPlan.IsBalcony(seat.Row)) return true;
             }
             return false;
         }

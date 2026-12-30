@@ -163,6 +163,39 @@ const TABLE = '877550', RAIL = '118604';
 [[3.71, 13.75], [1.52, 5.33]].forEach(([at, two], i) => make(`slot-${i + 1}`, -21, 0.1, () => mix([level(cut(RAIL, at, 0.26, { from: 150, to: 5000 }), -23, 0.05)], [level(cut('655943', two, 0.42, { from: 170, to: 6000, quiet: 20, fall: 0.25 }), -25, 0.05), 0, 0.09], [level(cut(RAIL, 4.87, 0.2, { from: 180, to: 4000, pitch: 0.9 }), -29, 0.05), 0, 0.30])));
 make('hockey-air', -30, 0, () => ring([low(high(high(source('655943', 1, 0.35, 2.6)[0], 110), 110), 4200)], 0.05, 1.95, 0.5));
 
+// ---- foosball ----
+const PEGS = '369173', DROPS = '233290';
+[[PEGS, 97.74, 1], [PEGS, 74.32, 0.97], ['531844', 1.00, 1], [PEGS, 84.17, 1.03], ['531844', 34.45, 0.95], [PEGS, 6.20, 0.92]].forEach(([id, at, pitch], i) => make(`foos-kick-${i + 1}`, -21, 0.05, () => cut(id, at, 0.13, { from: 170, to: 8500, pitch, fall: 0.08, quiet: 24 })));
+[[208.62, 1.2], [212.52, 1.25], [211.12, 1.15], [216.38, 1.3]].forEach(([at, pitch], i) => make(`foos-wall-${i + 1}`, -23, 0.05, () => mix([level(cut(PEGS, at, 0.15, { from: 130, to: 5000, pitch, fall: 0.08, quiet: 26 }), -24, 0.05)], [level(cut(DROPS, [2.65, 3.05, 3.69, 2.65][i], 0.08, { from: 300, to: 6000, pitch: [1.1, 1, 1.05, 0.95][i], quiet: 24 }), -29, 0.05)])));
+// Against the back of the goal, and then it drops into the box below and rolls away
+[[138.41, 2.65, 3.69, 1], [123.33, 3.05, 2.65, 0.95], [149.10, 3.69, 3.05, 1.03]].forEach(([at, one, two, pitch], i) => make(`foos-goal-${i + 1}`, -20, 0.1, () => mix([level(cut(PEGS, at, 0.24, { from: 110, to: 7000, pitch, quiet: 28 }), -20, 0.05)], [level(cut(DROPS, one, 0.2, { from: 150, to: 4500, pitch: 0.86, quiet: 24 }), -24, 0.05), 0, 0.15],
+  [level(cut(DROPS, two, 0.16, { from: 150, to: 4000, pitch: 0.8, quiet: 24 }), -29, 0.05), 0, 0.31], [level(cut(PEGS, 331.46, 0.7, { from: 90, to: 2600, pitch: 1.5, rise: 0.05, fall: 0.5 }), -31, 0.1), 0, 0.25])));
+[1, 0.94].forEach((pitch, i) => make(`foos-serve-${i + 1}`, -23, 0.1, () => cut(DROPS, 1.96, 0.5, { from: 200, to: 7000, pitch, fall: 0.3 })));
+[[237.54, 0.26, 1.2], [294.24, 0.2, 1.3], [237.62, 0.22, 1.4]].forEach(([at, seconds, pitch], i) => make(`foos-rod-${i + 1}`, -27, 0.08, () => cut(PEGS, at, seconds, { from: 200, to: 6000, pitch, rise: 0.012, fall: 0.12, quiet: 18 })));
+[[0.33, 1], [0.0, 1.06], [0.33, 0.94]].forEach(([at, pitch], i) => make(`foos-bead-${i + 1}`, -25, 0.04, () => cut('153281', at, 0.09, { from: 500, to: 9000, pitch, quiet: 24, fall: 0.05 })));
+make('foos-won-1', -23, 0.2, () => { const ding = each(cut('845095', 0.93, 1.5, { from: 400, to: 9000, pitch: 0.8, fall: 1.1 }), x => shelfHigh(x, 5000, -5)); return mix([ding], [ding, -2, 0.2]); });     // a bell on a counter, struck twice
+
+// ---- the photo booth ----
+make('booth-beep-1', -25, 0.08, () => { const n = samples(0.16); return [Float32Array.from({ length: n }, (_, i) => { const t = i / RATE, w = 2 * Math.PI * 988 * t; return (Math.sin(w) + 0.16 * Math.sin(2 * w) + 0.05 * Math.sin(3 * w)) * Math.min(1, t / 0.004) * Math.min(1, (0.16 - t) / 0.05); })]; });
+// The shutter, and the bulb that goes off
+[[1.94, 0.15, 1], [4.94, 0.15, 0.96], [7.94, 0.15, 1.04]].forEach(([pop, at, pitch], i) => make(`booth-flash-${i + 1}`, -20, 0.08, () => mix([level(cut('676387', at, 0.34, { from: 300, to: 8000, pitch, fall: 0.12 }), -23, 0.05)], [level(soft(cut('595044', pop, 0.5, { from: 260, to: 9000, pitch, fall: 0.35 }), 5000, -4), -21, 0.08), 0, 0.01])));
+make('booth-whirr-1', -27, 0.4, () => soft(cut('616967', 5.05, 3.07, { from: 240, to: 5000, rise: 0.12, fall: 0.05 }), 2200, -5));                                                  // the paper is on its way, and the motor stops
+[[0.09, 1], [0.09, 0.9]].forEach(([at, pitch], i) => make(`booth-drop-${i + 1}`, -24, 0.06, () => mix([level(cut('264169', 0.24, 0.3, { from: 400, to: 7000, pitch: 1.1 * pitch, fall: 0.2 }), -29, 0.1)], [level(cut('19244', at, 0.34, { from: 260, to: 7000, pitch, fall: 0.12 }), -24, 0.05), 0, 0.06])));
+// Rings on an iron rail
+[[3.42, 0.86, 1], [10.5, 0.98, 1.05], [7.45, 0.86, 1]].forEach(([at, seconds, pitch], i) => make(`booth-curtain-${i + 1}`, -24, 0.2, () => soft(cut('509111', at, seconds, { from: 260, to: 7000, pitch, rise: 0.05, fall: 0.2 }), 3000, -5)));
+// ---- the fortune teller: little bars of metal, made of nothing ----
+function bar(out, at, freq, loud, seconds) {     // struck once. A free bar's overtones aren't in tune with it, which is what makes it glitter
+  const a = samples(at); for (const [by, much, dies] of [[1, 1, 1], [2.756, 0.32, 0.45], [5.404, 0.1, 0.22]]) { const f = freq * by; if (f > 15000) continue; const w = 2 * Math.PI * f / RATE, d = seconds * dies, n = Math.min(out.length - a, samples(d * 6)); for (let i = 0; i < n; i++) out[a + i] += Math.sin(w * i) * loud * much * Math.exp(-i / RATE / d) * Math.min(1, i / 60); }
+}
+make('teller-shimmer-1', -26, 0.4, () => {       // they swing against each other, faster and higher, over a few glasses that are rubbed
+  const next = random(4711), n = samples(4.7), x = new Float32Array(n), scale = [0, 2, 4, 6, 7, 9, 11]; let at = 0.05, i = 0;
+  while (at < 4.35) { const t = at / 4.35, step = Math.round(t * 13 + next() * 5), note = 12 * Math.floor(step / 7) + scale[step % 7]; bar(x, at, 880 * 2 ** (note / 12) * (1 + 0.004 * (next() - 0.5)), (0.12 + 0.5 * t * t) * (0.5 + 0.5 * next()), 0.28 + 0.2 * next()); at += (0.19 - 0.13 * t) * (0.7 + 0.6 * next()); i++; }
+  [659.3, 830.6, 987.8, 1244.5].forEach((f, k) => { const w = 2 * Math.PI * f / RATE, beat = 2 * Math.PI * (3.1 + 0.7 * k) / RATE; for (let j = 0; j < n; j++) { const t = j / n; x[j] += 0.085 * t * t * Math.sin(w * j) * (0.72 + 0.28 * Math.sin(beat * j + k)); } });
+  return [fade(shelfHigh(x, 5000, -4), 0.02, 0.3)];
+});
+make('teller-ding-1', -23, 0.3, () => { const x = new Float32Array(samples(2.4)); [[0, 1318.5, 0.8], [0.05, 1661.2, 0.7], [0.1, 1975.5, 0.7], [0.17, 2637, 0.9]].forEach(([at, f, loud]) => bar(x, at, f, loud, 0.62)); return [fade(shelfHigh(x, 6000, -3), 0.001, 0.8)]; });
+[1, 0.93].forEach((pitch, i) => make(`booth-click-${i + 1}`, -26, 0.04, () => cut('676387', 0.15, 0.09, { from: 250, to: 4500, pitch: 0.8 * pitch, fall: 0.05 })));
+
 // ---- three old machines in the corner of the lobby, playing to themselves ----
 function arcade() {
   const seconds = 36, n = samples(seconds), dry = new Float32Array(n), next = random(20240);

@@ -1,6 +1,8 @@
 // The soft shine around a lamp: a card that always looks at you. The game itself has no bloom.
 Shader "Palace/Halo"
 {
+    // The mod makes some of them brighter and darker
+    Properties { _More ("More", Float) = 1 }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Transparent" "Queue" = "Transparent-10" }
@@ -15,6 +17,7 @@ Shader "Palace/Halo"
             #pragma vertex VertHalo
             #pragma fragment Frag
             #include "Palace.hlsl"
+            float _More;
             struct Out { float4 clip : SV_POSITION; float2 at : TEXCOORD0; float3 color : TEXCOORD1; };
             Out VertHalo(Corner v)
             {
@@ -28,7 +31,7 @@ Shader "Palace/Halo"
                 strength *= Moment(round(v.tint.a * 255), v.corner.y);
                 // Lamps on a wall don't shine backwards. Very near, a card in your face would only be a blot.
                 if (dot(n, n) > 0.1) strength *= smoothstep(-0.05, 0.35, dot(normalize(n), d));
-                strength *= smoothstep(0.15, 1.2, away);
+                strength *= smoothstep(0.15, 1.2, away) * _More;
                 o.at = v.uv;
                 o.clip = strength < 0.002 ? float4(2, 2, 2, 1) : mul(unity_MatrixVP, float4(p + (right * v.uv.x + up * v.uv.y) * radius, 1));
                 o.color = v.tint.rgb * v.tint.rgb * strength;

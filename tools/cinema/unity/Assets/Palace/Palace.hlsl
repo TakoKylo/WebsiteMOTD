@@ -24,6 +24,10 @@ float House() { return _PalaceLevel.w > 0.5 ? _PalaceLevel.x : 1; }
 #define SCREEN_Z 46.2
 #define SCREEN_HALF float2(12.8, 7.2)
 #define SCREEN_MIDDLE float3(0, 9.4, 46.2)
+// The balcony: from where on one is up there, and the parapet at its front
+#define GALLERY_Y 9.1
+#define PARAPET_Z 6.04
+#define PARAPET_TOP 10.8
 
 // ---- small things ----
 
@@ -149,6 +153,9 @@ float3 Mirror(float3 p, float3 r, float wide)
 float3 FilmMirror(float3 p, float3 r, float wide)
 {
     if (r.z < 0.02 || p.z > SCREEN_Z - 0.2) return 0;
+    // On the balcony the parapet stands before it
+    float over = p.y > GALLERY_Y && p.z < PARAPET_Z ? saturate((p.y + r.y / r.z * (PARAPET_Z - p.z) - PARAPET_TOP) / 0.08 + 0.5) : 1;
+    if (over <= 0) return 0;
     float t = (SCREEN_Z - p.z) / r.z;
     float2 at = (p.xy + r.xy * t - SCREEN_MIDDLE.xy) / (SCREEN_HALF * 2), blur = max(0.004, wide * t / (SCREEN_HALF * 2) * 0.5);
     float2 edge = saturate((0.5 + blur - abs(at)) / (2 * blur));
@@ -156,7 +163,7 @@ float3 FilmMirror(float3 p, float3 r, float wide)
     if (cover <= 0) return 0;
     float3 sum = 0;
     [unroll] for (int k = 0; k < 6; k++) { float2 o; sincos(k * 2.39996, o.x, o.y); o *= sqrt((k + 0.5) / 6) * blur; sum += _PalaceSmall.SampleLevel(sampler_LinearClamp, at + o + 0.5, 0).rgb; }
-    return sum / 6 * cover;
+    return sum / 6 * cover * over;
 }
 #endif
 

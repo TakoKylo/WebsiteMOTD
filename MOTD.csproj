@@ -37,7 +37,7 @@
     <GameRef Include="UnityEngine.TextCoreTextEngineModule;UnityEngine.TextCoreFontEngineModule;UnityEngine.TextRenderingModule" />
     <GameRef Include="UnityEngine.IMGUIModule;UnityEngine.PhysicsModule;UnityEngine.AudioModule" />
     <GameRef Include="UnityEngine.JSONSerializeModule;UnityEngine.InputLegacyModule" />
-    <GameRef Include="UnityEngine.AssetBundleModule;UnityEngine.UnityWebRequestModule;Unity.TextMeshPro" />
+    <GameRef Include="UnityEngine.AssetBundleModule;UnityEngine.UnityWebRequestModule;UnityEngine.ImageConversionModule;Unity.TextMeshPro" />
     <GameRef Include="Unity.Collections;Unity.InputSystem;Unity.Netcode.Runtime" />
     <GameRef Include="com.rlabrecque.steamworks.net;Newtonsoft.Json" />
     <GameRef Include="netstandard;mscorlib;System;System.Core;System.Memory" />

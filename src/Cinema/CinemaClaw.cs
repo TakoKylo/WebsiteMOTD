@@ -128,7 +128,7 @@ namespace WebsiteMOTD
 
         public static void LateTick()
         {
-            if (it == null || hub == null || CinemaPlan.RoomAt(CinemaLook.Eye.z) == CinemaPlan.Room.Hall) return;
+            if (it == null || hub == null || CinemaLook.Eye.IsInHall()) return;
             float seconds = Mathf.Min(Time.deltaTime, 0.05f);
             var place = Place(it);
             var top = new Vector3(place.x, Beam, place.y);

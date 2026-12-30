@@ -16,6 +16,7 @@
     <PackageReference Include="SkiaSharp" Version="3.119.0" />
     <Compile Include="..\..\..\src\Cinema\CinemaPlan.cs" Link="CinemaPlan.cs" />
     <Compile Include="..\..\..\src\Cinema\Arcade\Pile.cs" Link="Pile.cs" />
+    <Compile Include="..\..\..\src\Cinema\Arcade\FoosTable.cs" Link="FoosTable.cs" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.0" />
   </ItemGroup>
 </Project>

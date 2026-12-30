@@ -17,8 +17,12 @@ static class Program
             case "textures": Textures.Make(Path.Combine(Home, "sources"), Out("textures")); break;
             // art [label]: everything printed, or only the sheet with the small ones
             case "slides": Art.Slides(null, Out("sheets")); break;
+            // scenes: what the photo booth puts around people, with somebody in it
+            case "scenes": Art.Backdrops(Path.Combine(Out("textures"), "backdrops.png"), Out("sheets")); break;
             case "art": Art.Make(Out("textures"), args.Contains("label")); break;
-            // posters [names, e.g. "save me"]: on their own, to look at
+            // things [names, e.g. "wear 1"]: what is loose, on its own
+            case "things": Directory.CreateDirectory(Out("sheets")); Things.Look(Art.Load(Out("textures")), new Skins(Out("textures")), args[1..], Path.Combine(Out("sheets"), "things.png")); break;
+            // posters [names, e.g. "save me", or any other print]: on their own, to look at
             case "posters": Art.Look(Out("posters"), args[1..]); break;
             // bake <quality> [zones, e.g. Street,Lobby] [pictures, e.g. front,sofa]: without an export when pictures are asked for
             case "bake": Bake(float.Parse(args[1]), args.Length > 2 && args[2] != "all" ? args[2].Split(',').Select(Enum.Parse<Zone>).ToArray() : Enum.GetValues<Zone>(), args.Length > 3 ? args[3].Split(',') : null); break;
@@ -95,7 +99,7 @@ sealed class Skins
         var loaded = Textures.Of.AsParallel().Select(p =>
         {
             // Colour pictures keep how smooth they are in their alpha: it is of no use here
-            var file = Path.Combine(folder, p.Value.file + ".png"); var img = p.Key == Mat.Print ? Img.Load(file, 2048, 1024) : p.Key == Mat.Label ? Img.Load(file, 1024, 1024) : Img.Load(file).Resize(256, 256);
+            var file = Path.Combine(folder, p.Value.file + ".png"); var img = p.Key == Mat.Print ? Img.Load(file, 2048, 1024) : p.Key == Mat.Label ? Img.Load(file, 1024, 1536) : Img.Load(file).Resize(256, 256);
             return (p.Key, img, p.Value.own ? 1f : 1f / Textures.Even);
         }).ToList();
         foreach (var (mat, img, scale) in loaded) all[mat] = (img, scale);

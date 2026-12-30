@@ -126,6 +126,12 @@ namespace WebsiteMOTD
                     continue;
                 }
                 if (bit.IsLit && (i + frame) % (bit.Rests ? LightEvery : 3) != 0) continue;
+                if (bit.Rests && CinemaTouch.IsKicked(bit.At, out var kick))
+                {
+                    bit.Rests = false;
+                    bit.Speed = kick * Random.Range(0.85f, 1.2f) + Random.insideUnitSphere * 0.5f;
+                    bit.Spin = Random.insideUnitSphere * 16f;
+                }
                 CinemaLight.LightThings(bit.At, light);
                 bit.R = light[0];
                 bit.G = light[1];
@@ -160,7 +166,7 @@ namespace WebsiteMOTD
             var along = bit.Speed + hit.Normal * into;
             bit.Speed = along * (hit.IsSoft ? 0.45f : 0.7f) + hit.Normal * (into * Bounce[kind] * (hit.IsSoft ? 0.5f : 1f));
             bit.Spin = Random.insideUnitSphere * Mathf.Min(16f, bit.Speed.magnitude / radius * 0.5f);
-            if (hit.Who) bit.Speed += new Vector3(hit.Normal.x, 0f, hit.Normal.z) * 0.4f + Random.insideUnitSphere * 0.25f;       // off their helmet
+            if (hit.Who) bit.Speed += CinemaTouch.Off(hit) * 0.4f + Random.insideUnitSphere * 0.25f;       // off their helmet
             else if (hit.Normal.y > 0.7f && bit.Speed.sqrMagnitude < 0.16f)
             {
                 bit.Rests = true;

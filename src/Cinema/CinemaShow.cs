@@ -230,13 +230,16 @@ namespace WebsiteMOTD
             }
         }
 
+        private static readonly Vector3 UpstairsDoor = new Vector3(CinemaPlan.BalconyDoorX, CinemaPlan.Upstairs + 1.5f, 0f);
+
         private static int Third(int column) => column < 6 ? 0 : column < 11 ? 1 : 2;
 
         // ---- how loud ----
 
         /// <summary>
         /// How loud the film is at a place, 0 to 1. In the hall it is everywhere, from the speakers behind the screen
-        /// and along the walls. Out in the lobby only what comes through the doors is left of it.
+        /// and along the walls. Out in the lobby only what comes through the doors is left of it, and on the way up to
+        /// the balcony what comes down from there.
         /// </summary>
         public static float Loudness(Vector3 at)
         {
@@ -244,6 +247,7 @@ namespace WebsiteMOTD
             // The next film is there already, behind the curtain, and waits for its beginning.
             if (ScreenPage.LoadedItem != 0 && ScreenPage.LoadedItem != behind) return 0f;
             float z = at.z, share;
+            if (at.IsStairwell()) return sound * Mathf.Lerp(0.55f, 0.13f, (at - UpstairsDoor).magnitude / 7f);
             if (z >= 0f) share = Mathf.Lerp(0.86f, 1f, z / 14f);
             else if (z >= CinemaPlan.LobbyTo) share = Mathf.Lerp(0.24f, 0.86f, 1f + z / -CinemaPlan.LobbyTo);
             else if (z >= CinemaPlan.Doors) share = Mathf.Lerp(0.03f, 0.13f, (z - CinemaPlan.Doors) / (CinemaPlan.LobbyTo - CinemaPlan.Doors));

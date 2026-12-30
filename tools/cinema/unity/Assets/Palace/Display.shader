@@ -1,10 +1,10 @@
-// A picture the mod draws dot by dot: on a bulging tube with its lines and its three colours, or on a board of lamps.
+// A picture the mod draws dot by dot: on a bulging tube with its lines and its three colours, on a board of lamps, or as it is behind a pane of glass.
 Shader "Palace/Display"
 {
     Properties
     {
         _Picture ("Picture", 2D) = "black" {}
-        _Size ("Dots across and up, kind (0 tube, 1 lamps), strength", Vector) = (240, 180, 0, 1)
+        _Size ("Dots across and up, kind (0 tube, 1 lamps, 2 glass), strength", Vector) = (240, 180, 0, 1)
         _Mirror ("Mirror", Cube) = "" {}
         _RoomFrom ("Room from", Vector) = (0, 0, 0, 512)
         _RoomMin ("Room min", Vector) = (-20, 0, -20, 0)
@@ -43,6 +43,7 @@ Shader "Palace/Display"
                     float3 three = 0.5 + 0.5 * cos((p.x * 2 + float3(0, 0.3333, 0.6667)) * 6.28318); color *= lerp(1, lerp(0.72, 1.28, three), saturate(1.2 - w.x * 3.2));
                     n = normalize(n + cross(n, float3(0, 1, 0)) * c.x * 0.10 + float3(0, c.y * 0.08, 0)); color *= 1 - 0.28 * dot(c, c) * 0.5; color += float3(0.003, 0.0035, 0.005);
                 }
+                else if (_Size.z > 1.5) color = _Picture.Sample(sampler_TrilinearClamp, i.uv).rgb;
                 else
                 {
                     float2 p = i.uv * _Size.xy, w = fwidth(p), d = frac(p) - 0.5; float3 lamp = _Picture.Load(int3(clamp(int2(p), 0, int2(_Size.xy) - 1), 0)).rgb; float r = length(d), on = smoothstep(0.47, 0.36, r), far = saturate(max(w.x, w.y) * 1.8 - 0.35);

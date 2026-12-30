@@ -239,7 +239,8 @@ namespace WebsiteMOTD
             if (!body || !guests.TryGetValue(player, out var guest) || guest.Plays || number < 0 || number >= CinemaPlan.Seats.Length) return "You can't sit down now";
             var seat = CinemaPlan.Seats[number];
             if (IsTaken(number)) return "This seat is taken";
-            if ((body.transform.position - new Vector3(seat.X, seat.Y, seat.Z)).magnitude > SeatReach) return "That seat is too far away";
+            var here = body.transform.position;
+            if ((here - new Vector3(seat.X, seat.Y, seat.Z)).magnitude > SeatReach || here.IsUpstairs() != CinemaPlan.IsBalcony(seat.Row)) return "That seat is too far away";
             guest.Seat = number;
             guest.LetGo = guest.Rises = false;
             // Facing the screen
@@ -285,13 +286,26 @@ namespace WebsiteMOTD
             return true;
         }
 
-        /// <summary>They have had enough of it, and go where they like again.</summary>
-        internal void StepBack(Player player)
+        /// <summary>They have had enough of it, and go where they like again. to: where they are put for that, if they can't walk away from there.</summary>
+        internal void StepBack(Player player, Pose? to = null)
         {
             if (!guests.TryGetValue(player, out var guest) || !guest.Plays) return;
             guest.Plays = false;
-            if (player.PlayerBody) player.PlayerBody.Server_Unfreeze();
+            guest.Held = to ?? guest.Held;
+            if (player.PlayerBody)
+            {
+                if (to != null) PutAt(player.PlayerBody, guest.Held);
+                player.PlayerBody.Server_Unfreeze();
+            }
             guest.Walker.StartFrom(guest.Held.rotation.eulerAngles.y);
+        }
+
+        /// <summary>For a place where one can move a little, as in the photo booth.</summary>
+        internal void Lean(Player player, Pose at)
+        {
+            if (!guests.TryGetValue(player, out var guest) || !guest.Plays || !player.PlayerBody) return;
+            guest.Held = at;
+            PutAt(player.PlayerBody, at);
         }
 
         // ---- standing up ----
@@ -302,13 +316,13 @@ namespace WebsiteMOTD
             if (!body) return "Join a team to take a seat";
             if (IsSitting(player)) return "You are sitting already. Move to stand up";
             var here = body.transform.position;
-            int best = -1, row = CinemaPlan.RowAt(here.z);
+            int best = -1, row = here.Row();
             float least = float.MaxValue;
             for (int i = 0; i < CinemaPlan.Seats.Length; i++)
             {
                 var seat = CinemaPlan.Seats[i];
                 float away = (new Vector3(seat.X, seat.Y, seat.Z) - here).magnitude;
-                if (away > SeatReach) continue;
+                if (away > SeatReach || here.IsUpstairs() != CinemaPlan.IsBalcony(seat.Row)) continue;
                 // Rather a little further along the row than over the backs of the next one
                 float cost = away + (seat.Row == row ? 0f : 2f);
                 if (cost < least && !IsTaken(i)) { least = cost; best = i; }
@@ -334,7 +348,8 @@ namespace WebsiteMOTD
             foreach (float aside in new[] { 0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f })
             {
                 var at = ahead + Vector3.right * aside;
-                bool inRow = Mathf.Abs(at.x) < CinemaPlan.AisleX ? Mathf.Abs(seat.X) < CinemaPlan.AisleX : Mathf.Abs(at.x) < CinemaPlan.ArchAt(at.z).Half - 0.6f;
+                float wall = CinemaPlan.IsBalcony(seat.Row) ? CinemaPlan.BalconyHalf : CinemaPlan.ArchAt(at.z).Half;
+                bool inRow = Mathf.Abs(at.x) < CinemaPlan.AisleX ? Mathf.Abs(seat.X) < CinemaPlan.AisleX : Mathf.Abs(at.x) < wall - 0.6f;
                 if (inRow && others.All(other => (other - at).sqrMagnitude > 0.7f)) return at;
             }
             return ahead;
@@ -396,7 +411,8 @@ namespace WebsiteMOTD
 
     /// <summary>
     /// Server: in the hall players go through each other. There is no room to get past somebody who stands in a row,
-    /// and one could shut it for everybody. Out in the street and in the lobby they bump into each other as always.
+    /// and one could shut it for everybody. The same goes for the stairs. Out in the street and in the lobby they bump
+    /// into each other as always.
     /// </summary>
     internal static class Passing
     {
@@ -414,7 +430,7 @@ namespace WebsiteMOTD
             {
                 if (!body) continue;
                 var at = body.transform.position;
-                bool passes = CinemaPlan.RoomAt(at.z) == CinemaPlan.Room.Hall, does = passing.Contains(body);
+                bool passes = at.IsInHall() || at.IsStairwell(), does = passing.Contains(body);
                 if (does && !passes)
                     foreach (var other in all) passes |= other && other != body && (other.transform.position - at).sqrMagnitude < Clear * Clear;
                 if (passes != does) Set(body, passes);

@@ -86,8 +86,8 @@ public static class Palace
         var bundle = BuildPipeline.BuildAssetBundles("Build", new[]
         {
             new AssetBundleBuild { assetBundleName = "palace.bundle", assetNames = new[] { Made + "Palace.prefab", Made + "glyphs.asset", Made + "air.bytes", Made + "Street-Letters.mat" } },
-            new AssetBundleBuild { assetBundleName = "prints.bundle", assetNames = new[] { Home + "Textures/print.png" } },
-            new AssetBundleBuild { assetBundleName = "pictures.bundle", assetNames = Directory.GetFiles(Out + "textures", "*.png").Select(f => Home + "Textures/" + Path.GetFileName(f)).Where(f => !f.EndsWith("/print.png")).Concat(Sounds()).ToArray() },
+            new AssetBundleBuild { assetBundleName = "prints.bundle", assetNames = new[] { Home + "Textures/print.png", Home + "Textures/backdrops.png" } },
+            new AssetBundleBuild { assetBundleName = "pictures.bundle", assetNames = Directory.GetFiles(Out + "textures", "*.png").Select(f => Home + "Textures/" + Path.GetFileName(f)).Where(f => !f.EndsWith("/print.png") && !f.EndsWith("/backdrops.png")).Concat(Sounds()).ToArray() },
         },
             BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode, BuildTarget.StandaloneWindows64);
         bool broken = Directory.GetFiles(Home, "*.shader").Any(f => { var s = AssetDatabase.LoadAssetAtPath<Shader>(f.Replace('\\', '/')); if (s && !ShaderUtil.ShaderHasError(s)) return false; Debug.Log("PALACE FAILED shader " + f); return true; });
@@ -164,7 +164,7 @@ public static class Palace
     static bool Set(TextureImporter importer, bool change)
     {
         string name = Path.GetFileNameWithoutExtension(importer.assetPath);
-        bool relief = name.EndsWith("_n"), data = relief || name is "marks" or "letters", clamp = name is "letters" or "print" or "label" or "slides";
+        bool relief = name.EndsWith("_n"), data = relief || name is "marks" or "letters", clamp = name is "letters" or "print" or "label" or "slides" or "backdrops";
         var format = name == "letters" ? TextureImporterFormat.BC4 : TextureImporterFormat.BC7;
         var quality = best ? 100 : 0;
         var settings = importer.GetPlatformTextureSettings("Standalone");
@@ -174,7 +174,7 @@ public static class Palace
         importer.alphaSource = relief || name is "letters" or "slides" or "print" or "label" ? TextureImporterAlphaSource.None : TextureImporterAlphaSource.FromInput;
         importer.alphaIsTransparency = false;
         importer.npotScale = TextureImporterNPOTScale.None;
-        importer.mipmapEnabled = true;
+        importer.mipmapEnabled = name != "backdrops";       // these are always seen as large as they are
         importer.mipmapFilter = TextureImporterMipFilter.KaiserFilter;
         importer.filterMode = FilterMode.Trilinear;
         importer.anisoLevel = name is "carpet" or "terrazzo" or "asphalt" or "asphalt_n" ? 16 : name is "marks" ? 4 : 8;
@@ -262,7 +262,7 @@ public static class Palace
     static void Loose(Dictionary<string, Material> made, Transform under)
     {
         var used = new HashSet<string>(info.parts.Where(p => p.zone == "Loose").Select(p => p.mat)); var lobby = made["Lobby-Paint"];
-        Material New(string name, string shader) { var m = new Material(Find(shader)) { name = name, enableInstancing = false }; m.SetTexture("_Mirror", lobby.GetTexture("_Mirror")); foreach (var p in new[] { "_RoomFrom", "_RoomMin", "_RoomMax" }) m.SetVector(p, lobby.GetVector(p)); made[name] = Keep(m, name + ".mat"); return m; }
+        Material New(string name, string shader) { var m = new Material(Find(shader)) { name = name, enableInstancing = false }; if (m.HasProperty("_Mirror")) { m.SetTexture("_Mirror", lobby.GetTexture("_Mirror")); foreach (var p in new[] { "_RoomFrom", "_RoomMin", "_RoomMax" }) m.SetVector(p, lobby.GetVector(p)); } made[name] = Keep(m, name + ".mat"); return m; }
         void Solid(string mat, string file, float smooth, float depth, bool own = false, float metal = 0f, float sheen = 0f, string relief = null, float fine = 1f, string name = null, string keyword = null)
         {
             if (name == null && !used.Contains(mat)) return; var m = New(name ?? "Loose-" + mat, "Loose"); m.SetTexture("_Color", Picture(file)); m.SetTexture("_Relief", Relief(relief ?? file)); m.SetFloat("_Scale", own ? 1f : 1f / 0.6f);
@@ -273,6 +273,8 @@ public static class Palace
         // Squares to show and to spill on and to shine, one metre wide, with their front to z
         var quad = Keep(new Mesh { name = "Square", vertices = new[] { new Vector3(0.5f, -0.5f, 0f), new Vector3(-0.5f, -0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f), new Vector3(0.5f, 0.5f, 0f) }, normals = new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward }, uv = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) }, triangles = new[] { 0, 2, 1, 0, 3, 2 } }, "Square.mesh.asset"); quad.RecalculateBounds();
         foreach (var name in new[] { "Display", "Stain", "Spark" }) Piece(Child(under, name, Vector3.zero), name, quad, New(name, name)); Piece(Child(under, "Crumbs", Vector3.zero), "Crumbs", quad, made["Crumbs"]);
+        // What is around people in the photo booth, and what its pictures are put together with
+        var backdrop = New("Backdrop", "Photo"); backdrop.SetTexture("_Picture", Picture("backdrops")); Piece(Child(under, "Backdrop", Vector3.zero), "Backdrop", quad, backdrop);
     }
 
     // ---- what the builder does not make ----

@@ -25,6 +25,7 @@ namespace WebsiteMOTD
             public Vector3 Middle, Half;
             public Quaternion Turn, Back;
             public bool IsTurned, IsRound, IsSoft, IsFloor;
+            public float Mesh;              // what is smaller than this falls through it
             public Func<bool> IsThere;      // for doors. Null: always
         }
 
@@ -35,7 +36,7 @@ namespace WebsiteMOTD
         private static readonly HashSet<string> Not = new HashSet<string>
         {
             "road", "deck", "street back", "street end right", "street end left", "ropes right", "ropes left", "behind the curtain", "arcade", "air hockey",
-            "sofa 0", "sofa 1", "sofa 2", "sofa 3",
+            "sofa 0", "sofa 1", "sofa 2", "sofa 3", "stairs", "stairs up", "balcony steps", "lounge front", "balcony rail", "foosball", "photo booth", "old projector",
         };
 
         private static List<Shape>[] near;
@@ -46,7 +47,7 @@ namespace WebsiteMOTD
             for (int i = 0; i < near.Length; i++) near[i] = new List<Shape>();
             foreach (var solid in CinemaPlan.Solids())
             {
-                if (Not.Contains(solid.Name)) continue;
+                if (solid.Kind == CinemaPlan.Kind.Unseen || Not.Contains(solid.Name)) continue;
                 Add(new Shape
                 {
                     Middle = new Vector3(solid.X, solid.Y, solid.Z), Half = new Vector3(solid.SizeX, solid.SizeY, solid.SizeZ) / 2f, IsRound = solid.Round,
@@ -68,7 +69,20 @@ namespace WebsiteMOTD
             foreach (int side in new[] { -1, 1 }) Box(side * 14.4f - 5.2f, side * 14.4f + 5.2f, deck + 5f, deck + 6f, CinemaPlan.LobbyFrom, CinemaPlan.LobbyTo);
             Box(-9.2f, 9.2f, deck + 8.4f, deck + 9.4f, CinemaPlan.LobbyFrom, CinemaPlan.LobbyTo);
             Box(-9.2f, 9.2f, deck + CinemaPlan.PassHeight, deck + 5f, CinemaPlan.LobbyTo, 0f);
-            Box(-wall, wall, CinemaPlan.BalconyUnder, CinemaPlan.BalconyRail, 0f, CinemaPlan.BalconyEdge);
+            // Upstairs: steps, the wall with the window, the ceiling, and the balcony's rail
+            const float over = CinemaPlan.StepIn / 2f, landing = CinemaPlan.LandingFrom, stairs = CinemaPlan.StairFrom, second = CinemaPlan.SecondFrom, left = CinemaPlan.WellLeft, right = CinemaPlan.WellRight;
+            for (int i = 0; i < CinemaPlan.FirstSteps; i++) Floor(left, second, deck + (i + 1) * CinemaPlan.StepUp, stairs + i * CinemaPlan.StepIn, stairs + (i + 1) * CinemaPlan.StepIn + over);
+            for (int i = 0; i < CinemaPlan.SecondSteps; i++) Floor(second + i * CinemaPlan.StepIn, second + (i + 1) * CinemaPlan.StepIn + over, CinemaPlan.LandingY + (i + 1) * CinemaPlan.StepUp, landing, CinemaPlan.WellTo);
+            for (int i = 0; i < 3; i++)
+                foreach (int side in new[] { -1, 1 })
+                    Floor(side * CinemaPlan.AisleX - CinemaPlan.AisleHalf, side * CinemaPlan.AisleX + CinemaPlan.AisleHalf, Mathf.Lerp(CinemaPlan.Upstairs, CinemaPlan.BalconyFront, i / 3f),
+                        i == 0 ? 0f : CinemaPlan.BalconyStepsFrom + (i - 1) * CinemaPlan.BalconyStepIn, CinemaPlan.BalconyStepsFrom + i * CinemaPlan.BalconyStepIn);
+            Box(second, CinemaPlan.WindowFrom, deck + 4.2f, CinemaPlan.WellTop, CinemaPlan.LobbyTo, CinemaPlan.WellFrom);
+            Box(CinemaPlan.WindowTo, right, deck + 4.2f, CinemaPlan.WellTop, CinemaPlan.LobbyTo, CinemaPlan.WellFrom);
+            Box(CinemaPlan.WindowFrom, CinemaPlan.WindowTo, deck + 4.2f, CinemaPlan.WindowSill, CinemaPlan.LobbyTo, CinemaPlan.WellFrom);
+            Box(CinemaPlan.WindowFrom, CinemaPlan.WindowTo, CinemaPlan.WindowTop, CinemaPlan.WellTop, CinemaPlan.LobbyTo, CinemaPlan.WellFrom);
+            Box(left, right, CinemaPlan.WellTop, CinemaPlan.WellTop + 1f, CinemaPlan.LobbyTo, 0f);
+            Box(-wall, wall, CinemaPlan.BalconyUnder, CinemaPlan.BalconyRail, CinemaPlan.BalconyEdge - 0.16f, CinemaPlan.BalconyEdge + 0.14f);
             // The machines of the arcade: below, the board with the sticks, the back and the hood
             float z0 = CinemaPlan.CabinetsFrom, z1 = z0 + CinemaPlan.Cabinets * CinemaPlan.CabinetStep;
             Box(wall - 0.72f, wall, deck, deck + 0.8f, z0, z1);
@@ -83,6 +97,32 @@ namespace WebsiteMOTD
                 Around(CinemaPlan.HockeyX + side * (hx + rail / 2f), CinemaPlan.HockeyZ, rail / 2f, hz + rail, ice - 0.1f, lip);
                 Around(CinemaPlan.HockeyX, CinemaPlan.HockeyZ + side * (hz + rail / 2f), hx, rail / 2f, ice - 0.1f, lip);
             }
+            // Foosball: the pitch and the walls around it. A tub stays on the rods, and popcorn falls between them
+            const float fx = CinemaPlan.FoosHalfWide, fz = CinemaPlan.FoosHalfLong, pitch = CinemaPlan.FoosTop, foot = deck + 0.48f, brim = pitch + CinemaPlan.FoosWall;
+            Around(CinemaPlan.FoosX, CinemaPlan.FoosZ, fx, fz, foot, pitch);
+            foreach (int side in new[] { -1, 1 })
+            {
+                Around(CinemaPlan.FoosX + side * (fx + CinemaPlan.FoosRim / 2f), CinemaPlan.FoosZ, CinemaPlan.FoosRim / 2f, fz + CinemaPlan.FoosEnd, foot, brim);
+                Around(CinemaPlan.FoosX, CinemaPlan.FoosZ + side * (fz + CinemaPlan.FoosEnd / 2f), fx, CinemaPlan.FoosEnd / 2f, foot, brim);
+            }
+            Around(CinemaPlan.FoosX, CinemaPlan.FoosZ, fx, fz, pitch, pitch + CinemaPlan.FoosRodUp + 0.008f).Mesh = 0.02f;
+            // The photo booth: its floor, walls and roof, the stools, and the curtain in the way in while somebody sits there
+            const float b0 = CinemaPlan.BoothFrom, b1 = CinemaPlan.BoothTo, booth = CinemaPlan.BoothFront, sill = deck + 0.12f, roof = deck + 2.1f;
+            Floor(-wall, booth, sill, b0, b1);
+            Box(-wall, booth, roof, deck + CinemaPlan.BoothHeight, b0, b1);
+            Box(-wall, booth, sill, roof, b0, b0 + 0.06f);
+            Box(-wall, booth, sill, roof, CinemaPlan.BoothGlassZ, b1);
+            Box(booth - 0.06f, booth, sill, roof, b0, CinemaPlan.BoothInFrom);
+            Box(booth - 0.06f, booth, sill, roof, CinemaPlan.BoothInTo, b1);
+            foreach (int side in new[] { -1, 1 })
+                Add(new Shape { Middle = new Vector3(CinemaPlan.BoothX + side * CinemaPlan.BoothApart, sill + 0.165f, CinemaPlan.BoothSeatZ), Half = new Vector3(0.18f, 0.165f, 0.18f), IsRound = true, IsSoft = true });
+            var drape = Box(booth - 0.055f, booth - 0.015f, deck + 0.48f, roof, CinemaPlan.BoothInFrom, CinemaPlan.BoothInTo);
+            drape.IsSoft = true;
+            drape.IsThere = () => CinemaBooth.IsShut;
+            // The old projector in the lounge, turned to whoever comes up: what it stands on, its foot, its case and the two reels
+            foreach (var (x, z, halfX, halfZ, y0, y1) in new[]
+                { (0f, 0f, 0.42f, 0.46f, 0f, 0.16f), (0f, 0f, 0.06f, 0.06f, 0.16f, 0.83f), (0.05f, 0f, 0.35f, 0.13f, 0.83f, 1.19f), (-0.09f, 0.02f, 0.17f, 0.03f, 1.19f, 1.69f), (0.14f, 0.1f, 0.17f, 0.03f, 0.39f, 0.79f) })
+                Around(right - 0.62f + 0.387f * x - 0.922f * z, -3.55f - 0.922f * x - 0.387f * z, halfX, halfZ, CinemaPlan.Upstairs + y0, CinemaPlan.Upstairs + y1, 67.2f);
             // The sofa's seat and its back
             Add(new Shape { Middle = new Vector3(0f, deck + 0.23f, CinemaPlan.SofaZ), Half = new Vector3(CinemaPlan.SofaRadius, 0.23f, CinemaPlan.SofaRadius), IsRound = true, IsSoft = true });
             Add(new Shape { Middle = new Vector3(0f, deck + 0.53f, CinemaPlan.SofaZ), Half = new Vector3(0.92f, 0.53f, 0.92f), IsRound = true, IsSoft = true });
@@ -142,24 +182,51 @@ namespace WebsiteMOTD
             for (int i = Mathf.Min(a, b); i <= Mathf.Max(a, b); i++)
                 foreach (var shape in near[i])
                 {
-                    if (shape.IsThere != null && !shape.IsThere()) continue;
+                    if (radius < shape.Mesh || shape.IsThere != null && !shape.IsThere()) continue;
                     if (!(shape.IsRound ? Post(shape.Middle, shape.Half, from, move, radius, ref first, out var normal) : Box(shape, from, move, radius, ref first, out normal))) continue;
                     hit.Normal = normal;
                     hit.Who = null;
-                    hit.IsSoft = shape.IsSoft || shape.IsFloor && CinemaPlan.IsSoft(from.x + move.x * first, from.z + move.z * first);
+                    hit.IsSoft = shape.IsSoft || shape.IsFloor && CinemaPlan.IsSoft(from.x + move.x * first, from.y + move.y * first, from.z + move.z * first);
                 }
             foreach (var body in PlayerRegistry.GetPlayerBodies())
             {
                 if (!body || body == except) continue;
                 var at = body.transform.position;
                 if ((new Vector2(at.x, at.z) - new Vector2(from.x, from.z)).sqrMagnitude > 4f) continue;
-                if (!Post(at + Vector3.up * 0.98f, new Vector3(0.27f, 0.93f, 0.27f), from, move, radius, ref first, out var normal)) continue;
+                bool isHit = Post(at + Vector3.up * 0.84f, new Vector3(0.27f, 0.79f, 0.27f), from, move, radius, ref first, out var normal);
+                if (Post(at + Vector3.up * 1.86f, new Vector3(0.16f, 0.24f, 0.16f), from, move, radius, ref first, out var head))
+                {
+                    isHit = true;
+                    normal = head;
+                }
+                if (!isHit) continue;
                 hit.Normal = normal;
                 hit.Who = body;
                 hit.IsSoft = true;
             }
             if (first > 1f) return false;
             hit.At = from + move * Mathf.Max(0f, first) + hit.Normal * 0.0005f;
+            return true;
+        }
+
+        /// <summary>To which side it slides off somebody: away from the middle of them, and over their face if it came down right on that.</summary>
+        public static Vector3 Off(in Hit hit)
+        {
+            var aside = Vector3.ProjectOnPlane(hit.At - hit.Who.transform.position, Vector3.up);
+            return aside.sqrMagnitude > 0.0004f ? aside.normalized : hit.Who.transform.forward;
+        }
+
+        /// <summary>
+        /// Nothing stays on the foosball table while somebody plays there, or they would look for the ball among
+        /// popcorn. It is kicked off over the closer end, where nobody stands.
+        /// </summary>
+        public static bool IsKicked(Vector3 at, out Vector3 speed)
+        {
+            speed = default;
+            float ahead = at.z - CinemaPlan.FoosZ, up = at.y - CinemaPlan.FoosTop;
+            if (Mathf.Abs(ahead) > CinemaPlan.FoosHalfLong || Mathf.Abs(at.x - CinemaPlan.FoosX) > CinemaPlan.FoosHalfWide || up < -0.02f || up > 0.5f || !CinemaFoosball.IsBusy) return false;
+            float left = CinemaPlan.FoosHalfLong + CinemaPlan.FoosEnd + 0.15f - Mathf.Abs(ahead);
+            speed = new Vector3(0f, 2.7f, (ahead < 0f ? -1f : 1f) * (0.5f + 2f * left));
             return true;
         }
 

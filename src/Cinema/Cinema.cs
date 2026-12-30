@@ -22,7 +22,8 @@ namespace WebsiteMOTD
     {
         public const string ModeName = "cinema";
         public const string Prefix = "cinema:";
-        private const int Protocol = 1;
+        private const int Protocol = 2;
+        private const int WithBalcony = 2;      // from here on there is a way up to the balcony, and more to play than the arcade
         private const float HintAfter = 8f;
         private const string HintColor = "#ffd27f";
 
@@ -33,6 +34,9 @@ namespace WebsiteMOTD
 
         /// <summary>Whether it is on. A client goes by what the server says.</summary>
         public static bool IsOn { get; private set; }
+
+        /// <summary>Whether the server has the way up and the games on the left of the lobby. One with an older version of this mod still has walls there.</summary>
+        public static bool HasLeftSide { get; private set; } = true;
 
         /// <summary>
         /// Server: how long after it is put on a film really starts. Until then the curtain shuts, the page
@@ -45,8 +49,8 @@ namespace WebsiteMOTD
 
         public static event Action Changed;
 
-        // Server: who has a version of the mod with the cinema, and since when the others have been without.
-        private static readonly HashSet<ulong> visitors = new HashSet<ulong>();
+        // Server: who has a version of the mod with the cinema, and which, and since when the others have been without.
+        private static readonly Dictionary<ulong, int> visitors = new Dictionary<ulong, int>();
         private static readonly HashSet<ulong> lookers = new HashSet<ulong>();      // those whose view leads
         private static readonly Dictionary<ulong, float> outside = new Dictionary<ulong, float>();
         private static readonly HashSet<ulong> hinted = new HashSet<ulong>();
@@ -126,6 +130,7 @@ namespace WebsiteMOTD
             if (!on)
             {
                 LocalSeat = -1;
+                HasLeftSide = true;
                 CinemaWire.Stop();
                 CinemaHands.Forget();
                 CinemaLitter.Stop();
@@ -173,7 +178,7 @@ namespace WebsiteMOTD
         /// <summary>Everybody who can see the cinema, this machine's own player too.</summary>
         public static IEnumerable<ulong> Audience()
         {
-            foreach (ulong client in visitors) yield return client;
+            foreach (ulong client in visitors.Keys) yield return client;
             if (!Plugin.IsHeadless() && Net) yield return Net.LocalClientId;
         }
 
@@ -184,7 +189,7 @@ namespace WebsiteMOTD
         {
             if (!player || player.IsBot) return;
             if (player.IsLocalPlayer) SeatChanged(seat);
-            else if (visitors.Contains(player.OwnerClientId)) Plugin.SendScreenMsgTo(player.OwnerClientId, Prefix + "seat|" + seat);
+            else if (visitors.ContainsKey(player.OwnerClientId)) Plugin.SendScreenMsgTo(player.OwnerClientId, Prefix + "seat|" + seat);
         }
 
         public static void FromClient(ulong sender, string message)
@@ -192,7 +197,7 @@ namespace WebsiteMOTD
             var parts = message.Split('|');
             if (parts[0] == "hello")
             {
-                visitors.Add(sender);
+                visitors[sender] = parts.Length > 1 && int.TryParse(parts[1], out int protocol) ? protocol : 1;
                 if (!IsOn) return;
                 CinemaSnacks.ServerGreet(sender);
                 CinemaPlay.ServerGreet(sender);
@@ -210,7 +215,7 @@ namespace WebsiteMOTD
         /// <summary>To everybody who can see the cinema, on this machine too.</summary>
         public static void ServerTell(string message)
         {
-            foreach (ulong client in visitors) Plugin.SendScreenMsgTo(client, Prefix + message);
+            foreach (ulong client in visitors.Keys) Plugin.SendScreenMsgTo(client, Prefix + message);
             if (!Plugin.IsHeadless()) HearMyself(message);
         }
 
@@ -222,7 +227,7 @@ namespace WebsiteMOTD
             {
                 if (!Plugin.IsHeadless()) HearMyself(message);
             }
-            else if (visitors.Contains(client)) Plugin.SendScreenMsgTo(client, Prefix + message);
+            else if (visitors.ContainsKey(client)) Plugin.SendScreenMsgTo(client, Prefix + message);
         }
 
         private static void HearMyself(string message)
@@ -253,13 +258,23 @@ namespace WebsiteMOTD
             if (problem != null) GameModes.Chat.Server_SendErrorMessage(problem, client);
         }
 
-        /// <summary>Without the mod, or with an old version, the cinema is an empty rink with invisible walls.</summary>
+        /// <summary>
+        /// Without the mod, or with an old version, the cinema is an empty rink with invisible walls. One version has
+        /// the cinema, but walls where the stairs to the balcony are.
+        /// </summary>
         private static void HintToOthers()
         {
             foreach (var player in PlayerRegistry.GetPlayers())
             {
                 ulong id = player.OwnerClientId;
-                if (player.IsBot || player.IsReplay || player.IsLocalPlayer || visitors.Contains(id) || hinted.Contains(id)) continue;
+                if (player.IsBot || player.IsReplay || player.IsLocalPlayer || hinted.Contains(id)) continue;
+                if (visitors.TryGetValue(id, out int protocol))
+                {
+                    if (protocol >= WithBalcony || !player.PlayerBody || !(player.PlayerBody.transform.position + Vector3.up).IsStairwell()) continue;
+                    hinted.Add(id);
+                    GameModes.Chat.Server_SendChatMessage("These stairs go up to the balcony, but your version of <b>Website MOTD</b> is too old to show them. Restart the game to get the new one.", HintColor, id);
+                    continue;
+                }
                 if (!outside.TryGetValue(id, out float since)) outside[id] = Time.unscaledTime;
                 else if (Time.unscaledTime - since > HintAfter)
                 {
@@ -277,6 +292,7 @@ namespace WebsiteMOTD
             switch (parts[0])
             {
                 case "on":
+                    HasLeftSide = parts.Length > 1 && int.TryParse(parts[1], out int protocol) && protocol >= WithBalcony;
                     Plugin.SendScreenMsg(Prefix + "hello|" + Protocol);
                     // Whatever the other mod makes of it, the cinema comes on.
                     try { if (parts.Length > 2) CinemaWire.Hear(parts[2]); }

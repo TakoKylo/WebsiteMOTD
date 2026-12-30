@@ -38,6 +38,7 @@ namespace WebsiteMOTD
         private const float Still = 0.6f;
         private const float TurnedByKeys = 145f;    // degrees a second
         private const float Lean = 0.9f, LeanEase = 8f;     // degrees for every metre a second, and how quickly they come
+        private static readonly int Ground = LayerMask.GetMask("Ice");
 
         private static readonly AccessTools.FieldRef<PlayerBody, float> Stamina = StaminaField();
 
@@ -48,6 +49,8 @@ namespace WebsiteMOTD
         /// <summary>Where they face, in degrees, 0 towards the screen.</summary>
         public float Yaw;
         private Vector3 leaning;
+        private float rising;       // how fast the ground under them went up or down in the last step
+        private bool wasOnGround;
 
         public Walker(Player player)
         {
@@ -93,15 +96,39 @@ namespace WebsiteMOTD
             var rigid = body.Rigidbody;
             var now = rigid.linearVelocity;
             var along = new Vector3(now.x, 0f, now.z);
-            bool walks = way != Vector3.zero;
-            float change = body.Hover.IsGrounded ? walks || along.sqrMagnitude > Still * Still ? OnFoot : Standing : walks ? InTheAir : 0f;
+            bool walks = way != Vector3.zero, onGround = body.Hover.IsGrounded;
+            var steep = onGround ? Steep(rigid.position) : Vector3.zero;
+            // As fast on stairs as anywhere, but that is along the stairs.
+            if (walks) way /= Mathf.Sqrt(1f + Mathf.Pow(Vector3.Dot(steep, way) / speed, 2f));
+            float change = onGround ? walks || along.sqrMagnitude > Still * Still ? OnFoot : Standing : walks ? InTheAir : 0f;
             along = Vector3.MoveTowards(along, way, change * seconds);
-            rigid.linearVelocity = new Vector3(along.x, now.y, along.z);
+            rigid.linearVelocity = new Vector3(along.x, now.y + Follow(onGround, Vector3.Dot(steep, along)), along.z);
 
             // Pressed against something low they would tip over it.
             rigid.constraints = RigidbodyConstraints.FreezeRotation;
             leaning = Vector3.Lerp(leaning, along, LeanEase * seconds);
             rigid.rotation = Quaternion.AngleAxis(leaning.magnitude * Lean, Vector3.Cross(Vector3.up, leaning)) * Quaternion.AngleAxis(Yaw, Vector3.up);
+        }
+
+        /// <summary>How much the ground here goes up for every metre along x and z.</summary>
+        private static Vector3 Steep(Vector3 at)
+        {
+            if (!Physics.Raycast(at + Vector3.up, Vector3.down, out var under, 1.6f, Ground) || under.normal.y < 0.5f) return Vector3.zero;
+            return new Vector3(-under.normal.x, 0f, -under.normal.z) / under.normal.y;
+        }
+
+        /// <summary>
+        /// The game holds a player over the ground like a spring, which is meant for ice. On stairs they would sink in at
+        /// the foot, fly off at the top and hop all the way down. So where the ground begins to go up or down, they get
+        /// that speed along with it at once, and lose it where that ends.
+        /// </summary>
+        private float Follow(bool onGround, float now)
+        {
+            // Whoever comes down on it from a jump has a speed of their own.
+            float before = wasOnGround ? rising : Mathf.Min(now, 0f);
+            wasOnGround = onGround;
+            rising = onGround ? now : 0f;
+            return onGround ? now - before : 0f;
         }
 
         private static AccessTools.FieldRef<PlayerBody, float> StaminaField()

@@ -303,7 +303,7 @@ namespace WebsiteMOTD
 
         public static void LateTick()
         {
-            if (puck == null || CinemaPlan.RoomAt(CinemaLook.Eye.z) == CinemaPlan.Room.Hall) return;
+            if (puck == null || CinemaLook.Eye.IsInHall()) return;
             for (int i = 0; i < 2; i++)
             {
                 var mallet = table.Mallets[i];
@@ -405,7 +405,7 @@ namespace WebsiteMOTD
             {
                 if (client == from || client == NetworkManager.Singleton.LocalClientId) continue;
                 var viewer = Cinema.PlayerOf(client);
-                if (viewer && viewer.PlayerBody && viewer.PlayerBody.transform.position.z > CinemaPlan.LobbyTo + 3f) continue;
+                if (viewer && viewer.PlayerBody && !viewer.PlayerBody.transform.position.SeesLobby()) continue;
                 Send(news, client);
             }
         }
@@ -481,7 +481,7 @@ namespace WebsiteMOTD
 
         private static void ShowBoards()
         {
-            if (Time.unscaledTime < nextBoard || CinemaPlan.RoomAt(CinemaLook.Eye.z) == CinemaPlan.Room.Hall) return;
+            if (Time.unscaledTime < nextBoard || CinemaLook.Eye.IsInHall()) return;
             nextBoard = Time.unscaledTime + BoardSeconds;
             for (int side = 0; side < 2; side++)
             {

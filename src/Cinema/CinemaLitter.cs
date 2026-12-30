@@ -168,6 +168,15 @@ namespace WebsiteMOTD
                 var thing = things[i];
                 if (thing.Props.Count == 0 && CinemaProps.Any) Dress(thing);
                 if (thing.Settled < 1f) Settling(thing);
+                else if (thing.Rests && CinemaTouch.IsKicked(thing.At, out var kick))
+                {
+                    thing.Rests = false;
+                    thing.Late = 0f;
+                    thing.Speed = kick + new Vector3(Lot(thing) * 0.5f, 0f, 0f);
+                    thing.Spin = new Vector3(Mathf.Sign(kick.z) * 380f, Lot(thing) * 200f, Lot(thing) * 90f);
+                    CinemaSound.Say(Knock(thing), thing.At, 0.6f, 2f);
+                    if (thing.Number != 0 && Unity.Netcode.NetworkManager.Singleton is { IsServer: true }) CinemaSnacks.ServerStirs(thing.Number);
+                }
                 else if (!thing.Rests)
                 {
                     thing.Late = Mathf.Min(thing.Late + Time.deltaTime, 0.1f);
@@ -231,7 +240,7 @@ namespace WebsiteMOTD
             var along = thing.Speed + hit.Normal * into;
             thing.Speed = along * (hit.IsSoft ? 0.55f : 0.72f) + hit.Normal * (into * snack.Bounce * (hit.IsSoft ? 0.55f : 1f));
             thing.Spin = Vector3.Cross(hit.Normal, thing.Speed) / snack.Radius * Mathf.Rad2Deg * 0.6f + new Vector3(Lot(thing), Lot(thing), Lot(thing)) * into * 25f;
-            if (hit.Who) thing.Speed += new Vector3(hit.Normal.x, 0.1f, hit.Normal.z) * 0.5f;
+            if (hit.Who) thing.Speed += CinemaTouch.Off(hit) * 0.5f + Vector3.up * 0.05f;
             if (!thing.HasHit && into > 1.2f)
             {
                 thing.HasHit = true;

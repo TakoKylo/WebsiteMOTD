@@ -34,6 +34,7 @@ namespace WebsiteMOTD
         private static Vector3 home;
         private static int seat = -1;
         private static int game = -1;           // which machine they play at
+        private static int played = -1;         // the same, as the mouse knows it
         private static Pose shown, from;        // the view in the last frame, and the one it glides away from
         private static float come = 1f, comeSeconds;    // how far it has come from there, and how long that takes
         private static bool comeTurning;        // not only the place, but also where it looks
@@ -135,6 +136,13 @@ namespace WebsiteMOTD
                 pitch = -Mathf.Lerp(9f, -1.5f, (body.transform.position.z + 41f) / 7f);
             }
             bool sits = Cinema.LocalSeat >= 0;
+            // From the booth one comes out by the curtain, and looks at what falls out of it.
+            if (CinemaPlay.IsBooth(played) && !CinemaPlay.IsPlaying)
+            {
+                yaw = CinemaBooth.EntryYaw;
+                pitch = 0f;
+            }
+            played = CinemaPlay.Mine;
             if (CinemaPlay.IsPlaying)
             {
                 // The mouse is for the game.
@@ -158,7 +166,8 @@ namespace WebsiteMOTD
             // but not in a seat: there it faces the screen, and only the head turns.
             input.TrackInput.ClientValue = false;
             input.LookInput.ClientValue = true;
-            input.LookAngleInput.ClientValue = VectorMath.Vector2Clamp(new Vector2(pitch, sits ? yaw : 0f), input.MinimumLookAngle, input.MaximumLookAngle);
+            var head = CinemaPlay.IsBooth(played) ? CinemaBooth.Look() : new Vector2(pitch, sits ? yaw : 0f);
+            input.LookAngleInput.ClientValue = VectorMath.Vector2Clamp(head, input.MinimumLookAngle, input.MaximumLookAngle);
             var heading = input.StickRaycastOriginAngleInput;
             heading.ClientValue = Heading.Pack(input, yaw);
             // The game sends this once when it changes, and it can get lost.
@@ -274,6 +283,8 @@ namespace WebsiteMOTD
 
         // ---- heads ----
 
+        internal const float EyesUp = 1.8f;
+
         /// <summary>
         /// The game turns the heads of those who say where they look. The others, bots and players without the mod,
         /// look straight ahead, and in the hall at the film: everybody somewhere around the middle of the screen, and
@@ -285,9 +296,15 @@ namespace WebsiteMOTD
             {
                 if (!one || !one.Player || !one.PlayerMesh) continue;
                 var input = one.Player.PlayerInput;
-                if (!input || input.LookInput.ServerValue || input.TrackInput.ServerValue) continue;
+                if (!input) continue;
+                if (input.LookInput.ServerValue || input.TrackInput.ServerValue)
+                {
+                    // Of everybody who was here before this player came, the game has the eyes at their feet, and they would look at the floor.
+                    if (one.PlayerCamera && one.PlayerCamera.transform.localPosition == Vector3.zero) one.PlayerCamera.transform.localPosition = Vector3.up * EyesUp;
+                    continue;
+                }
                 var at = one.transform.position + Vector3.up * 1.7f + one.transform.forward * 10f;
-                if (CinemaPlan.RoomAt(one.transform.position.z) == CinemaPlan.Room.Hall)
+                if (one.transform.position.IsInHall())
                 {
                     float own = one.Player.OwnerClientId % 97 * 7.3f, t = Time.time * 0.13f;
                     at = Screen + new Vector3((Mathf.PerlinNoise(own, t) - 0.5f) * 15f, (Mathf.PerlinNoise(t, own) - 0.5f) * 7f, 0f);

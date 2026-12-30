@@ -357,6 +357,12 @@ namespace WebsiteMOTD
             Cinema.ServerTell(Lies(number, toy));
         }
 
+        /// <summary>It has been kicked, and comes to rest once more.</summary>
+        public static void ServerStirs(int number)
+        {
+            if (toys.TryGetValue(number, out var toy)) toy.Rests = false;
+        }
+
         private static void ServerTake(Player player, int number)
         {
             if (!player.PlayerBody || !toys.TryGetValue(number, out var toy) || !toy.Rests) return;

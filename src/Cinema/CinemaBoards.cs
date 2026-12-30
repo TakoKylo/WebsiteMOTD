@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -24,12 +22,6 @@ namespace WebsiteMOTD
 
         private static readonly Color Black = new Color(0.018f, 0.018f, 0.022f), Red = new Color(0.52f, 0.012f, 0.016f);
 
-        private struct Glyph
-        {
-            public Rect Uv;
-            public float Lead, Drop, Width, Height, Advance;
-        }
-
         private sealed class Board
         {
             public Transform Place;
@@ -37,7 +29,6 @@ namespace WebsiteMOTD
             public string Says;
         }
 
-        private static readonly Dictionary<char, Glyph> glyphs = new Dictionary<char, Glyph>();
         private static Board front, left, right;
         private static float nextLook;
 
@@ -46,15 +37,8 @@ namespace WebsiteMOTD
             nextLook = 0f;
             var places = CinemaView.Root.Find("Places");
             var street = CinemaView.Root.Find("Street");
+            CinemaLetters.Start();
             if (!places || !street || !CinemaBundle.Letters || string.IsNullOrEmpty(CinemaBundle.Glyphs)) return;
-            glyphs.Clear();
-            foreach (var line in CinemaBundle.Glyphs.Split('\n'))
-            {
-                var part = line.Trim().Split(' ');
-                if (part.Length != 10 || part[0].Length != 1) continue;
-                var n = part.Skip(1).Select(t => float.Parse(t, CultureInfo.InvariantCulture)).ToArray();
-                glyphs[part[0][0]] = new Glyph { Uv = Rect.MinMaxRect(n[0], n[1], n[2], n[3]), Lead = n[4], Drop = n[5], Width = n[6], Height = n[7], Advance = n[8] };
-            }
             front = Make("board front");
             left = Make("board left");
             right = Make("board right");
@@ -79,7 +63,7 @@ namespace WebsiteMOTD
         {
             foreach (var board in new[] { front, left, right }) if (board != null && board.Mesh) Object.Destroy(board.Mesh);
             front = left = right = null;
-            glyphs.Clear();
+            CinemaLetters.Stop();
         }
 
         public static void Tick()
@@ -94,9 +78,9 @@ namespace WebsiteMOTD
                 Put(right, "NO SKATES", "ON THE CARPET", "PLEASE");
                 return;
             }
-            string film = Letters(CinemaShow.Title);
+            string film = CinemaLetters.Spell(CinemaShow.Title);
             if (Regex.Matches(film, "[A-Z0-9]").Count < 2) film = "TONIGHT'S FILM";
-            string by = Letters(Regex.Replace(on.Username ?? "", "<[^>]*>", ""));
+            string by = CinemaLetters.Spell(Regex.Replace(on.Username ?? "", "<[^>]*>", ""));
             by = by.Length == 0 ? "" : Wrap("PICKED BY " + by, Room(front), 1)[0];
             var lines = Wrap(film, Room(front), 2);
             string both = by.Length == 0 ? "NOW SHOWING" : "NOW SHOWING   " + by;
@@ -112,34 +96,11 @@ namespace WebsiteMOTD
 
         // ---- the words ----
 
-        /// <summary>In the letters there are: capitals, without accents, and a gap for what the box doesn't have.</summary>
-        private static string Letters(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return "";
-            var made = new StringBuilder();
-            foreach (char c in text.Normalize(NormalizationForm.FormD))
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) continue;
-                char letter = char.ToUpperInvariant(c);
-                if (letter == '\u2019' || letter == '\u2018' || letter == '`') letter = '\'';
-                else if (letter == '\u201C' || letter == '\u201D') letter = '"';
-                else if (letter == '\u2013' || letter == '\u2014' || letter == '|' || letter == '_') letter = '-';
-                else if (letter == '[' || letter == '{') letter = '(';
-                else if (letter == ']' || letter == '}') letter = ')';
-                if (letter == '\u00DF') made.Append("SS");
-                else if (letter == '\u00C6') made.Append("AE");
-                else if (letter == '\u00D8') made.Append('O');
-                else if (letter == '\u2026') made.Append("...");
-                else made.Append(glyphs.ContainsKey(letter) ? letter : ' ');
-            }
-            return Regex.Replace(made.ToString(), @"\s+", " ").Trim();
-        }
-
         private static float Room(Board board) => board.Place.localScale.x - 2f * Margin;
 
         private static float Wide(string text) => text.Sum(Advance);
 
-        private static float Advance(char c) => (glyphs.TryGetValue(c, out var glyph) ? glyph.Advance * LetterHeight : 0.26f * LetterHeight) + Gap;
+        private static float Advance(char c) => (CinemaLetters.Has(c, out var glyph) ? glyph.Advance * LetterHeight : 0.26f * LetterHeight) + Gap;
 
         /// <summary>Broken into lines between words. What doesn't fit on the last one is left off.</summary>
         private static List<string> Wrap(string text, float room, int most)
@@ -208,7 +169,7 @@ namespace WebsiteMOTD
                 foreach (char c in text)
                 {
                     float advance = Advance(c);
-                    if (glyphs.TryGetValue(c, out var glyph))
+                    if (CinemaLetters.Has(c, out var glyph))
                     {
                         // Nobody hangs them quite straight
                         float lean = (random.Next(17) == 0 ? Wobble(3.4f) : Wobble(1f)) * Mathf.Deg2Rad, cos = Mathf.Cos(lean), sin = Mathf.Sin(lean);

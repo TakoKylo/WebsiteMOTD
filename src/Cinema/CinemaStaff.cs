@@ -21,18 +21,32 @@ namespace WebsiteMOTD
         private const float SeesFrom = 9f;                                  // the box office
         private static readonly Vector3 Stool = new Vector3(0.05f, CinemaPlan.Deck + 0.03f, CinemaPlan.BoxOfficeZ + 0.05f);
 
-        private sealed class Worker
+        internal sealed class Worker
         {
             public Transform Body, Hips, Chest, Head;
             public readonly List<Material> Materials = new List<Material>();
             public readonly List<Mesh> Meshes = new List<Mesh>();
             public readonly List<Worn> Clothes = new List<Worn>();
+            public float Size = 1f, Stoop;      // and how far they bend forward, in degrees
             public float Yaw, HeadYaw, HeadPitch, ChestYaw, Lean;
             public float NodSince = -10f;
             public float Phase;
+
+            /// <summary>For good, with all they had on.</summary>
+            public void Leave()
+            {
+                if (Body)
+                {
+                    CinemaLight.Forget(Body);
+                    Object.Destroy(Body.gameObject);
+                }
+                foreach (var worn in Clothes) worn.Prop.Remove();
+                foreach (var material in Materials) if (material) Object.Destroy(material);
+                foreach (var mesh in Meshes) if (mesh) Object.Destroy(mesh);
+            }
         }
 
-        private sealed class Worn
+        internal sealed class Worn
         {
             public CinemaProps.Prop Prop;
             public Transform On;
@@ -87,17 +101,8 @@ namespace WebsiteMOTD
         public static void Stop()
         {
             hiring = false;
-            foreach (var one in new[] { seller, teller })
-            {
-                if (one == null) continue;
-                if (one.Body)
-                {
-                    CinemaLight.Forget(one.Body);
-                    Object.Destroy(one.Body.gameObject);
-                }
-                foreach (var material in one.Materials) if (material) Object.Destroy(material);
-                foreach (var mesh in one.Meshes) if (mesh) Object.Destroy(mesh);
-            }
+            seller?.Leave();
+            teller?.Leave();
             seller = teller = null;
             customer = guest = null;
         }
@@ -182,10 +187,10 @@ namespace WebsiteMOTD
             Pose(teller, Stool, yaw, eyes, 0f, seconds);
         }
 
-        private static float YawTo(Vector3 from, Vector3 to) => Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg;
+        internal static float YawTo(Vector3 from, Vector3 to) => Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg;
 
         /// <summary>Stands there and looks at something, with the head first and the rest after.</summary>
-        private static void Pose(Worker one, Vector3 at, float yaw, Vector3 eyes, float speed, float seconds)
+        internal static void Pose(Worker one, Vector3 at, float yaw, Vector3 eyes, float speed, float seconds)
         {
             float quick = seconds > 0f ? 1f - Mathf.Exp(-seconds * 9f) : 1f, slow = seconds > 0f ? 1f - Mathf.Exp(-seconds * 4.5f) : 1f;
             float t = Time.time + one.Phase, nod = Time.time - one.NodSince, bow = nod > 0f && nod < 0.75f ? Mathf.Sin(nod / 0.75f * Mathf.PI) : 0f;
@@ -193,38 +198,40 @@ namespace WebsiteMOTD
             float to = Mathf.DeltaAngle(one.Yaw, YawTo(at, eyes));
             one.ChestYaw = Mathf.Lerp(one.ChestYaw, Mathf.Clamp(to * 0.4f, -28f, 28f), slow);
             one.HeadYaw = Mathf.Lerp(one.HeadYaw, Mathf.Clamp(to - one.ChestYaw, -62f, 62f), quick);
-            var line = eyes - (at + Vector3.up * 1.75f);
+            var line = eyes - (at + Vector3.up * (1.75f * one.Size));
             float down = -Mathf.Atan2(line.y, new Vector2(line.x, line.z).magnitude) * Mathf.Rad2Deg;
-            one.HeadPitch = Mathf.Lerp(one.HeadPitch, Mathf.Clamp(down, -30f, 34f), quick);
+            one.HeadPitch = Mathf.Lerp(one.HeadPitch, Mathf.Clamp(down - one.Stoop, -30f, 34f), quick);
             one.Lean = Mathf.Lerp(one.Lean, Mathf.Clamp(speed * 4f, -9f, 9f), quick);
-            one.Body.SetPositionAndRotation(at + Vector3.up * (0.008f * Mathf.Sin(t * 1.9f) - 0.03f * bow), Quaternion.Euler(0f, one.Yaw, 0f));
+            one.Body.SetPositionAndRotation(at + Vector3.up * ((0.008f * Mathf.Sin(t * 1.9f) - 0.03f * bow) * one.Size), Quaternion.Euler(0f, one.Yaw, 0f));
             one.Hips.localRotation = Quaternion.Euler(0f, one.ChestYaw * -0.3f, one.Lean);
-            one.Chest.localRotation = Quaternion.Euler(1.2f * Mathf.Sin(t * 1.9f + 0.6f) + 13f * bow, one.ChestYaw, one.Lean + 0.8f * Mathf.Sin(t * 0.83f));
+            one.Chest.localRotation = Quaternion.Euler(1.2f * Mathf.Sin(t * 1.9f + 0.6f) + 13f * bow + one.Stoop, one.ChestYaw, one.Lean + 0.8f * Mathf.Sin(t * 0.83f));
             one.Head.localRotation = Quaternion.Euler(one.HeadPitch + 10f * bow, one.HeadYaw, 1.6f * Mathf.Sin(t * 0.61f));
             foreach (var worn in one.Clothes) worn.Prop.At.SetPositionAndRotation(worn.On.TransformPoint(worn.At), worn.On.rotation * worn.Turn);
         }
 
         // ---- who they are ----
 
-        private static Color Color(int rgb) => new Color((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f);
+        internal static Color Color(int rgb) => new Color((rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f);
 
         private static Transform Find(Transform under, string name) => under.GetComponentsInChildren<Transform>(true).First(part => part.name == name);
 
-        /// <summary>One of the game's players without anything that makes them one.</summary>
-        private static Worker Make(Player pattern, Color jacket, Color trousers, int hair, int mustache, Color hairs)
+        /// <summary>One of the game's players without anything that makes them one. For what they don't have, -1.</summary>
+        /// <param name="mask">With one it is a goalie.</param>
+        /// <param name="light">For who has a light of their own, see <see cref="CinemaLight.Add"/>.</param>
+        internal static Worker Make(Player pattern, Color jacket, Color trousers, int hair, int mustache, Color hairs, int mask = -1, int beard = -1, Action<Vector4[]> light = null)
         {
-            var prefab = (PlayerBody)AccessTools.Field(typeof(Player), "playerBodyAttackerPrefab").GetValue(pattern);
+            var prefab = (PlayerBody)AccessTools.Field(typeof(Player), mask < 0 ? "playerBodyAttackerPrefab" : "playerBodyGoaliePrefab").GetValue(pattern);
             var body = Object.Instantiate(prefab.transform.Find("Player Mesh").gameObject, CinemaView.Root);
             var one = new Worker { Body = body.transform };
             body.name = "Staff";
             try
             {
                 var mesh = body.GetComponent<PlayerMesh>();
-                mesh.SetHeadgearID(-1, PlayerRole.Attacker);
+                mesh.SetHeadgearID(mask, mask < 0 ? PlayerRole.Attacker : PlayerRole.Goalie);
                 mesh.SetMustacheID(mustache);
-                mesh.SetBeardID(-1);
+                mesh.SetBeardID(beard);
                 mesh.SetFlagID(-1);
-                string cut = hair == 537 ? "Hair Buzz Cut" : hair == 538 ? "Hair Mohawk" : "Hair Pony Tail";
+                string cut = hair == 537 ? "Hair Buzz Cut" : hair == 538 ? "Hair Mohawk" : hair == 539 ? "Hair Pony Tail" : null;
                 foreach (var part in body.GetComponentsInChildren<Transform>(true))
                     if (part.name.StartsWith("Leg Pad ", StringComparison.Ordinal)) part.gameObject.SetActive(false);
                     else if (part.name == cut) part.gameObject.SetActive(true);
@@ -240,7 +247,7 @@ namespace WebsiteMOTD
                 Dye(one, "Groin", trousers);
                 Dye(one, "Hair", hairs);
                 Dye(one, "Facial Hair", hairs);
-                CinemaLight.Add(body.transform);
+                CinemaLight.Add(body.transform, light);
             }
             catch
             {
@@ -252,7 +259,7 @@ namespace WebsiteMOTD
 
         private static readonly int Base = Shader.PropertyToID("_BaseColor"), BaseMap = Shader.PropertyToID("_BaseMap"), Factor = Shader.PropertyToID("baseColorFactor"), Smooth = Shader.PropertyToID("_Smoothness");
 
-        private static void Dye(Worker one, string kind, Color color)
+        internal static void Dye(Worker one, string kind, Color color, float smooth = 0.3f)
         {
             foreach (var renderer in one.Body.GetComponentsInChildren<Renderer>(true))
             {
@@ -261,7 +268,7 @@ namespace WebsiteMOTD
                 for (int i = 0; i < all.Length; i++)
                 {
                     if (!all[i] || !all[i].name.StartsWith(kind, StringComparison.Ordinal)) continue;
-                    all[i] = Plain(one, all[i], color, 0.3f);
+                    all[i] = Plain(one, all[i], color, smooth);
                     renderer.SetPropertyBlock(null, i);
                     any = true;
                 }
@@ -280,10 +287,12 @@ namespace WebsiteMOTD
             return made;
         }
 
-        private static void Wear(Worker one, string what, Transform on, Vector3 at, Quaternion turn)
+        internal static void Wear(Worker one, string what, Transform on, Vector3 at, Quaternion turn, float larger = 1f)
         {
             var prop = CinemaProps.Make(what);
-            if (prop != null) one.Clothes.Add(new Worn { Prop = prop, On = on, At = at, Turn = turn });
+            if (prop == null) return;
+            prop.At.localScale = Vector3.one * (one.Size * larger);
+            one.Clothes.Add(new Worn { Prop = prop, On = on, At = at, Turn = turn });
         }
 
         // ---- tailoring ----
@@ -313,7 +322,7 @@ namespace WebsiteMOTD
         /// A piece of cloth on the chest: what of its surface is on the good side of all planes (x, y and z from the bone,
         /// w: distance), a little further out.
         /// </summary>
-        private static void Patch(Worker one, float off, Color color, float smooth, params Vector4[] planes)
+        internal static void Patch(Worker one, float off, Color color, float smooth, params Vector4[] planes)
         {
             var torso = Torso(one);
             var from = torso.sharedMesh;
@@ -380,7 +389,7 @@ namespace WebsiteMOTD
                 Patch(one, 0.012f, lapels, 0.6f, new Vector4(0f, 0f, 1f, -0.02f), new Vector4(side, -slope, 0f, slope * low), new Vector4(-side, wide, 0f, -wide * 0.10f), new Vector4(0f, -1f, 0f, 0.575f));
         }
 
-        private static void Button(Worker one, Color color)
+        internal static void Button(Worker one, Color color)
         {
             foreach (float y in new[] { 0.15f, 0.27f, 0.39f })
             {

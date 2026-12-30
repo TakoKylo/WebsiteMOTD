@@ -257,4 +257,24 @@ public static partial class Shots
         }
         using (var s = new Set()) { s.Sky = C(0x4a8a80, 0.12f); s.Ground = C(0x205048, 0.08f); s.Mirror = d => C(0x60a090, 0.3f); Beam(s, V(0f, 1.2f, 0.4f), V(0f, 0.8f, -1.6f), C(0x70ffd0), 0.8f, 140f, false); Beam(s, V(-4f, 7f, -6f), V(0f, 0.9f, -1.2f), C(0xa0d8d0), 2.2f, 50f); var goal = s.Goal(V(0f, 0f, -0.9f), Vector3.zero, C(0x8a1c1c)); yield return s.Layer(To + "ghost-goal.png", cam); yield return s.Below(To + "ghost-goal-mirror.png", cam); }
     }
+
+    /// The All-Seeing Goalie, over a ball that shines (it is painted before them later)
+    public static IEnumerator Teller()
+    {
+        var cam = new Cam(V(0f, 1.42f, 6f), V(0f, 1.31f, 0f), 27.2f);
+        using (var s = new Set())
+        {
+            s.Sky = C(0x6a50c8, 0.16f); s.Ground = C(0x60b8ff, 0.26f); s.Mirror = d => d.y < -0.1f ? C(0x9adcff, 0.9f * Up(-d.y, 0.1f, 0.6f)) : d.x < -0.5f ? C(0xffb868, 1.1f * Up(-d.x, 0.5f, 0.85f)) : C(0x8a60ff, 0.12f + 0.7f * Up(d.x, 0.4f, 0.8f));
+            Beam(s, V(0f, 0.35f, 1.7f), V(0f, 1.75f, 0f), C(0x9adcff), 0.95f, 80f, false); Beam(s, V(-2.5f, 2.5f, 3.2f), V(0f, 1.6f, 0f), C(0xffc078), 0.75f, 40f); Beam(s, V(2.9f, 2.7f, -2.0f), V(0f, 1.7f, 0f), C(0xb07aff), 3.2f, 40f); Beam(s, V(-2.9f, 2.7f, -2.0f), V(0f, 1.7f, 0f), C(0xff8a5a), 1.4f, 40f);
+            var gold = C(0xc8962e); var g = s.Actor_(true, false, 2048, 526, 1030, 1540).Turn(0f).Pose(3f, 0f, 0f, 7f, 0f, 0f); g.PadLeft.gameObject.SetActive(false); g.PadRight.gameObject.SetActive(false);
+            s.Dye(g, "Torso", C(0xa3182e), 0.3f); s.Dye(g, "Helmet", gold, 0.7f); s.Dye(g, "Cage", C(0xefe8d8), 0.7f); s.Dye(g, "Facial Hair", C(0xf2efe6), 0.3f); s.Patch(g.Torso, "torso", 0.007f, s.Paint(gold, 0.6f), new Vector4(0f, 1f, 0f, -0.545f));
+            // The mod's own hat. Its shader has its light from numbers: for red, green and blue, how much from where and how much from everywhere
+            var things = (System.Collections.IDictionary)System.AppDomain.CurrentDomain.GetAssemblies().Last(x => x.GetName().Name == "WebsiteMOTD").GetType("WebsiteMOTD.CinemaProps").GetField("templates", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            var hat = UnityEngine.Object.Instantiate((GameObject)things["wear 14"], g.Head).transform; hat.gameObject.SetActive(true); hat.localPosition = V(0f, 0.035f, 0f); hat.localRotation = Quaternion.Euler(-4f, 0f, 0f); hat.localScale = Vector3.one * 1.25f;
+            var light = new Vector4[3]; void Add(Vector3 from, Color c, float much) { var d = from.normalized; for (int k = 0; k < 3; k++) light[k] += new Vector4(d.x, d.y, d.z, 0.4f) * (c[k] * much); }
+            Add(V(0f, -0.6f, 1f), C(0x9adcff), 0.55f); Add(V(-0.6f, 0.4f, 0.8f), C(0xffc078), 0.8f); Add(V(0.8f, 0.4f, -0.5f), C(0xb07aff), 0.9f); for (int k = 0; k < 3; k++) light[k].w += 0.22f;
+            var numbers = new MaterialPropertyBlock(); foreach (var r in hat.GetComponentsInChildren<MeshRenderer>(true)) for (int i = 0; i < r.sharedMaterials.Length; i++) { r.GetPropertyBlock(numbers, i); numbers.SetVector("_LooseR", light[0]); numbers.SetVector("_LooseG", light[1]); numbers.SetVector("_LooseB", light[2]); numbers.SetVector("_LooseMirror", Vector4.one * 0.6f); r.SetPropertyBlock(numbers, i); }
+            yield return s.Layer(To + "teller-goalie.png", cam);
+        }
+    }
 }

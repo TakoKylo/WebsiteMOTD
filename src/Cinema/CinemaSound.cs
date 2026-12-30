@@ -136,8 +136,8 @@ namespace WebsiteMOTD
             source.minDistance = near;
             source.maxDistance = 60f;
             source.priority = 90;
-            var room = CinemaPlan.RoomAt(at.position.z);
-            loop.Loudness = ears => (on?.Invoke() ?? 1f) * Between(room, CinemaPlan.RoomAt(ears.z));
+            var room = at.position.Room();
+            loop.Loudness = ears => (on?.Invoke() ?? 1f) * Between(room, ears.Room());
         }
 
         /// <summary>How much of a sound gets from one room into another.</summary>
@@ -157,22 +157,24 @@ namespace WebsiteMOTD
         private static float Lobby(Vector3 ears)
         {
             if (ears.z < CinemaPlan.Doors) return (0.05f + 0.25f * CinemaDoors.EntranceOpen) * Mathf.Clamp01(1f + (ears.z - CinemaPlan.Doors) / 9f);
-            return ears.z < CinemaPlan.LobbyTo ? 1f : (0.10f + 0.4f * CinemaDoors.HallOpen) * Mathf.Clamp01(1f - (ears.z - CinemaPlan.LobbyTo) / 12f);
+            if (ears.IsStairwell()) return 0.7f;
+            return !ears.IsInHall() ? 1f : (0.10f + (ears.IsUpstairs() ? 0.12f : 0.4f * CinemaDoors.HallOpen)) * Mathf.Clamp01(1f - ears.IntoHall() / 12f);
         }
 
-        private static float Hall(Vector3 ears) => Mathf.Clamp01((ears.z - CinemaPlan.LobbyTo) / 7f);
+        // Downstairs one gets there by a passage, and to the balcony through a curtain.
+        private static float Hall(Vector3 ears) => ears.IsUpstairs() || ears.IsStairwell() ? Mathf.Clamp01((ears.z + 1f) / 3f) : Mathf.Clamp01((ears.z - CinemaPlan.LobbyTo) / 7f);
 
         /// <summary>In the lobby from the ceiling, outside through the doors, and in the hall while the lights are up.</summary>
         private static float Music(Vector3 ears)
         {
             if (ears.z < CinemaPlan.Doors) return (0.14f + 0.4f * CinemaDoors.EntranceOpen) * Mathf.Clamp01(1f + (ears.z - CinemaPlan.Doors) / 13f);
-            if (ears.z < CinemaPlan.LobbyTo) return 1f;
-            float before = Mathf.Clamp01((CinemaShow.House - 0.45f) / 0.25f) * 0.75f, through = 0.12f * Mathf.Clamp01(1f - (ears.z - CinemaPlan.LobbyTo) / 9f);
+            if (!ears.IsInHall()) return ears.IsStairwell() ? 0.8f : 1f;
+            float before = Mathf.Clamp01((CinemaShow.House - 0.45f) / 0.25f) * 0.75f, through = 0.12f * Mathf.Clamp01(1f - ears.IntoHall() / 9f);
             return Mathf.Max(before, through);
         }
 
         private static float MusicMuffled(Vector3 ears) => ears.z < CinemaPlan.Doors ? 1f - 0.7f * CinemaDoors.EntranceOpen
-            : ears.z > CinemaPlan.LobbyTo && CinemaShow.House < 0.6f ? 1f - 0.6f * CinemaDoors.HallOpen : 0f;
+            : ears.IsInHall() && CinemaShow.House < 0.6f ? 1f - 0.6f * CinemaDoors.HallOpen : 0f;
 
         // ---- every frame ----
 
@@ -214,7 +216,7 @@ namespace WebsiteMOTD
 
         private static Sounding echoNow;
 
-        private static Sounding EchoAt(Vector3 ears) => Rooms[(int)CinemaPlan.RoomAt(ears.z)];
+        private static Sounding EchoAt(Vector3 ears) => Rooms[(int)ears.Room()];
 
         private static void Echo(Vector3 ears, float step)
         {
@@ -283,19 +285,19 @@ namespace WebsiteMOTD
             {
                 steps.Sat = sits;
                 steps.Since = 0f;
-                if (CinemaPlan.RoomAt(at.z) == CinemaPlan.Room.Hall) Play(sits ? "seat-down" : "seat-up", at + Vector3.up * 0.4f, 0.55f, 2.5f);
+                if (at.IsInHall()) Play(sits ? "seat-down" : "seat-up", at + Vector3.up * 0.4f, 0.55f, 2.5f);
                 return;
             }
             float up = moved.y;
             moved.y = 0f;
             float distance = moved.magnitude, seconds = Mathf.Max(0.001f, Time.deltaTime), speed = distance / seconds;
-            // Put somewhere else, or in the air
-            if (sits || distance > 1f || Mathf.Abs(up) / seconds > 2.2f || speed < 0.4f) return;
+            // Put somewhere else, or in the air: up or down faster than any stairs go
+            if (sits || distance > 1f || Mathf.Abs(up) > Mathf.Max(2.2f * seconds, 0.62f * distance) || speed < 0.4f) return;
             steps.Since += distance;
             float share = Mathf.InverseLerp(1.5f, 6.5f, speed);
             if (steps.Since < Mathf.Lerp(Stride, FastStride, share)) return;
             steps.Since = 0f;
-            Play(CinemaPlan.IsSoft(at.x, at.z) ? "step-soft" : "step-hard", at + Vector3.up * 0.1f, Mathf.Lerp(0.38f, 0.75f, share) * (isMe ? 0.8f : 1f), 2.2f, 170);
+            Play(CinemaPlan.IsSoft(at.x, at.y, at.z) ? "step-soft" : "step-hard", at + Vector3.up * 0.1f, Mathf.Lerp(0.38f, 0.75f, share) * (isMe ? 0.8f : 1f), 2.2f, 170);
         }
 
         // The sounds of skates, and of a stick that isn't there
@@ -391,7 +393,7 @@ namespace WebsiteMOTD
 
         private static void Play(AudioClip clip, Vector3 where, float volume, float pitch, float near, int priority, float delay)
         {
-            volume *= Between(CinemaPlan.RoomAt(where.z), CinemaPlan.RoomAt(CinemaLook.Eye.z));
+            volume *= Between(where.Room(), CinemaLook.Eye.Room());
             if (volume < 0.02f || (where - CinemaLook.Eye).sqrMagnitude > 45f * 45f) return;
             var voice = Free();
             voice.transform.position = where;

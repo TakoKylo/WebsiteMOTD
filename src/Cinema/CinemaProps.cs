@@ -89,6 +89,8 @@ namespace WebsiteMOTD
             public readonly GameObject Host;
             public readonly Transform At;
             public bool Moves = true, IsNew = true;
+            /// <summary>Red, green and blue from a lamp behind it, besides the light that is there.</summary>
+            public Vector3 Glow;
 
             private readonly MeshRenderer[] parts;
             private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
@@ -168,13 +170,23 @@ namespace WebsiteMOTD
                 for (int c = 0; c < 3; c++) light[c] *= more;
             }
 
+            /// <summary>In other light than there is, for a photo. In this frame it gets its own back.</summary>
+            public void Shine(Vector4[] light)
+            {
+                IsNew = true;
+                for (int c = 0; c < 3; c++) block.SetVector(Straight[c], light[c]);
+                block.SetVector(CinemaLight.Mirrored, Vector4.one * 0.7f);
+                foreach (var part in parts) if (part) part.SetPropertyBlock(block);
+            }
+
             /// <summary>The light where it is now.</summary>
             public void Shade(Vector4[] scratch)
             {
                 var at = At.position;
                 CinemaLight.LightThings(at, scratch);
                 if (isHeld) SeeInTheDark(scratch);
-                var here = CinemaPlan.RoomAt(at.z);
+                for (int c = 0; c < 3; c++) scratch[c].w += Glow[c];
+                var here = at.Room();
                 float mirrors = CinemaLight.MirrorIn(here), change = Mathf.Abs(mirrors - mirrored);
                 for (int c = 0; c < 3; c++)
                 {

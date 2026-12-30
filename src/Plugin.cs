@@ -30,7 +30,7 @@ namespace WebsiteMOTD
     public class Plugin : IPuckPlugin
     {
         public static string MOD_NAME = "WebsiteMOTD";
-        public static string MOD_VERSION = "1.4.1";
+        public static string MOD_VERSION = "1.5.0";
 
         private Harmony _harmony;
 

@@ -45,6 +45,7 @@ namespace WebsiteMOTD
             public readonly Vector4[] Now = new Vector4[3], Told = new Vector4[3];
             public float LookAgain;
             public bool IsNew = true, IsSeen;
+            public System.Action<Vector4[]> Own;
         }
 
         private static CinemaAir air;
@@ -166,9 +167,29 @@ namespace WebsiteMOTD
         }
 
         /// <summary>Somebody who only looks like a player, see <see cref="CinemaStaff"/>.</summary>
-        internal static void Add(Transform figure) => figures[figure] = new Lit();
+        /// <param name="own">What light they are in, if that isn't what there is where they stand. As <see cref="LightAt"/> has it.</param>
+        internal static void Add(Transform figure, System.Action<Vector4[]> own = null) => figures[figure] = new Lit { Own = own };
 
         internal static void Forget(Transform figure) => figures.Remove(figure);
+
+        /// <summary>For a photo: a player in other light than there is around them. Null: as they were before.</summary>
+        internal static void Shine(PlayerBody body, Vector4[] on)
+        {
+            if (!players.TryGetValue(body, out var lit)) return;
+            foreach (var part in lit.Parts) if (part.Renderer && part.Renderer.gameObject.activeInHierarchy) Tell(part, on ?? lit.Told);
+        }
+
+        /// <summary>Whoever is in a photo is somewhere else: the rink's lamp doesn't reach there, and helmets mirror another room. Null: back in this one.</summary>
+        internal static void Elsewhere(Texture mirror)
+        {
+            if (lamp) lamp.enabled = !mirror;
+            if (mirror) here = (RenderSettings.defaultReflectionMode, RenderSettings.customReflectionTexture, RenderSettings.reflectionIntensity);
+            RenderSettings.defaultReflectionMode = mirror ? DefaultReflectionMode.Custom : here.Mode;
+            RenderSettings.customReflectionTexture = mirror ? mirror : here.Mirror;
+            RenderSettings.reflectionIntensity = mirror ? 1f : here.Strength;
+        }
+
+        private static (DefaultReflectionMode Mode, Texture Mirror, float Strength) here;
 
         // ---- the light at a place ----
 
@@ -177,7 +198,7 @@ namespace WebsiteMOTD
         {
             air.Sample(at, around);
             // Not from one moment to the next in the doorway
-            float hall = Mathf.SmoothStep(0f, 1f, (at.z - CinemaPlan.LobbyTo + 0.9f) / 1.8f), lobby = Mathf.SmoothStep(0f, 1f, (at.z - CinemaPlan.Doors + 0.9f) / 1.8f);
+            float hall = Mathf.SmoothStep(0f, 1f, (at.IntoHall() + 0.9f) / 1.8f), lobby = Mathf.SmoothStep(0f, 1f, (at.z - CinemaPlan.Doors + 0.9f) / 1.8f);
             var balance = Vector3.Lerp(Vector3.Lerp(Balance[0], Balance[1], lobby), Balance[2], hall);
             float house = Mathf.Lerp(1f, CinemaShow.House, hall), low = hall * Mathf.Lerp(0.55f, 1f, CinemaShow.House);
             for (int c = 0; c < 3; c++)
@@ -225,7 +246,7 @@ namespace WebsiteMOTD
             }
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(all.x, all.y, all.z).gamma;
-            var room = CinemaPlan.RoomAt(eye.z);
+            var room = eye.Room();
             var mirror = mirrors[(int)room] ? mirrors[(int)room].GetTexture(Mirror) : null;
             if (!mirror) return;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
@@ -237,7 +258,8 @@ namespace WebsiteMOTD
 
         private static void LightOne(Component body, Stick stick, Lit lit)
         {
-            LightAt(body.transform.position, light);
+            if (lit.Own != null) lit.Own(light);
+            else LightAt(body.transform.position, light);
             float follow = lit.IsNew ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / FollowSeconds);
             float change = 0f;
             for (int c = 0; c < 3; c++)

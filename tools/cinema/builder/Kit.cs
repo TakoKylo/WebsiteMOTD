@@ -120,7 +120,7 @@ abstract partial class Builder
     protected void Globe(Vector3 at, float radius, Vector4 color, float seen, float power, float halo = 0f)
     {
         var (mat, tint, chart, own, split) = (m.Mat, m.Tint, m.Chart, m.OwnUv, m.Split);
-        m.Shining(color, seen); m.Split = 0f; m.Ball(at, radius, 16, 10);
+        m.Shining(color, seen); m.Split = 0f; if (radius < 0.1f) m.Ball(at, radius, 16, 10); else m.Ball(at, radius, 36, 22);
         (m.Mat, m.Tint, m.Chart, m.OwnUv, m.Split) = (mat, tint, chart, own, split);
         m.Halo(at, halo > 0f ? halo : radius * 4.5f, color, 0.4f);
         if (power > 0f) lamps.Add(Lamp.Bulb(zone, at, radius, L(color, power)));
@@ -150,7 +150,7 @@ abstract partial class Builder
     {
         var n = Vector3.Normalize(Vector3.Cross(Y, right)); float w = h * art.PrintAspect(film), f = 0.085f, head = over != null ? h * 0.14f : 0f;
         Vector3 At(float x, float y, float d) => centre + right * x + Y * y + n * d;
-        On(Mat.Paint, Rgb(12, 11, 12, 0.8f)); m.Oriented(At(0, head / 2f, 0.02f), right, Y, n, new(w / 2f + f, (h + head) / 2f + f, 0.02f));
+        On(Mat.Paint, Rgb(12, 11, 12, 0.8f)); m.Oriented(At(0, head / 2f, 0.02f), right, Y, n, new(w / 2f + f - 0.003f, (h + head) / 2f + f - 0.003f, 0.02f));
         Print(film, At(0, 0, 0.05f), right, Y, h, lit);
         On(Mat.Brass, Gold); float b = 0.012f, hw = w / 2f + f / 2f, top = h / 2f + head + f / 2f, low = -h / 2f - f / 2f;
         m.Oriented(At(-hw, (top + low) / 2f, 0.06f), right, Y, n, new(f / 2f, (top - low) / 2f + f / 2f, 0.06f), b); m.Oriented(At(hw, (top + low) / 2f, 0.06f), right, Y, n, new(f / 2f, (top - low) / 2f + f / 2f, 0.06f), b);
@@ -162,6 +162,43 @@ abstract partial class Builder
             float bw = w / 2f + f / 2f; Row(At(-bw, low, 0.12f), At(-bw, top, 0.12f), n, 0.17f, 0.024f, shine, 4f, 2.4f, 0.1f); Row(At(-bw, top, 0.12f), At(bw, top, 0.12f), n, 0.17f, 0.024f, shine, 4f, 2.4f, 0.1f, null, false); Row(At(bw, top, 0.12f), At(bw, low, 0.12f), n, 0.17f, 0.024f, shine, 4f, 2.4f, 0.1f); Row(At(bw, low, 0.12f), At(-bw, low, 0.12f), n, 0.17f, 0.024f, shine, 4f, 2.4f, 0.1f, null, false);
         }
         lamps.Add(Lamp.Panel(zone, At(0, 0, 0.14f), right * (w * 0.45f), Vector3.Cross(n, right) * (h * 0.45f), new Vector3(1f, 0.86f, 0.68f) * (bulbs ? 1.0f : 0.55f)));
+    }
+
+    // ---- walls and curtains ----
+
+    /// <summary>Walnut below, silk above, a rail between them. From left to right as you look at it.</summary>
+    protected void Panelling(string name, Vector3 from, Vector3 to, float top, Vector4 silk, params Vector4[] holes)
+    {
+        var r = Vector3.Normalize(to - from); var n = Vector3.Normalize(Vector3.Cross(Y, r)); float w = (to - from).Length(); const float rail = 1.25f; Vector3 At(float x, float y, float d) => from + r * x + Y * y + n * d;
+        On(Mat.Walnut, Walnut); m.Panel(name + " foot", from, r * w, Y * rail, 14f, holes.Where(h => h.W > h.Y).Select(h => h with { W = MathF.Min(h.W, rail) }).ToArray()); On(Mat.Damask, silk); m.Panel(name + " silk", from + Y * rail, r * w, Y * (top - D - rail), 14f, holes.Where(h => h.W > rail).Select(h => new Vector4(h.X, MathF.Max(0f, h.Y - rail), h.Z, h.W - rail)).ToArray());
+        // Pieces between the holes get skirting, rail and raised fields, and the fields stay clear of the frames around the holes. A hole without height is where a post stands
+        const float frame = 0.25f;
+        var cuts = new List<(float, float)>(); float x = 0f; foreach (var h in holes.Where(h => h.Y < 0.2f).OrderBy(h => h.X)) { cuts.Add((x, h.X)); x = h.Z; } cuts.Add((x, w));
+        foreach (var (a, b) in cuts)
+        {
+            if (b - a < 0.12f) continue; void Bar(Mat mat, Vector4 tint, float y0, float y1, float d) { On(mat, tint); m.Oriented(At((a + b) / 2f, (y0 + y1) / 2f, d / 2f), r, Y, n, new((b - a) / 2f, (y1 - y0) / 2f, d / 2f), MathF.Min(0.01f, d * 0.3f), Model.Side.All & ~Model.Side.Back); }
+            Bar(Mat.Noir, Vector4.One, 0f, 0.16f, 0.035f); Bar(Mat.Walnut, DarkWalnut, rail - 0.06f, rail + 0.03f, 0.05f); Bar(Mat.Brass, Gold, rail + 0.03f, rail + 0.055f, 0.03f); float a1 = holes.Any(h => h.Z == a && h.W > h.Y) ? a + frame : a, b1 = holes.Any(h => h.X == b && h.W > h.Y) ? b - frame : b; int fields = Math.Max(1, (int)MathF.Round((b1 - a1) / 1.15f)); float fw = (b1 - a1) / fields;
+            for (int i = 0; i < fields; i++) { float c = a1 + (i + 0.5f) * fw; if (fw < 0.35f) continue; On(Mat.Walnut, Rgb(112, 64, 36)); m.Oriented(At(c, 0.68f, 0.012f), r, Y, n, new(fw / 2f - 0.13f, 0.38f, 0.012f), 0.012f, Model.Side.All & ~Model.Side.Back); On(Mat.Brass, OldGold); foreach (var (dx, dy, hx, hy) in new[] { (0f, 0.42f, fw / 2f - 0.09f, 0.006f), (0f, -0.42f, fw / 2f - 0.09f, 0.006f), (fw / 2f - 0.09f, 0f, 0.006f, 0.42f), (-fw / 2f + 0.09f, 0f, 0.006f, 0.42f) }) m.Oriented(At(c + dx, 0.68f + dy, 0.006f), r, Y, n, new(hx, hy, 0.006f), 0f, Model.Side.All & ~Model.Side.Back); }
+        }
+        On(Mat.Brass, Gold); m.Moulding([from + Y * (top - D), to + Y * (top - D)], false, Y, _ => n, CrownLine);
+    }
+
+    /// <summary>The gilded crown under a ceiling: how far out, how far below its top.</summary>
+    protected static readonly Vector2[] CrownLine = [new(0f, -0.30f), new(0.03f, -0.29f), new(0.035f, -0.24f), new(0.06f, -0.23f), new(0.07f, -0.14f), new(0.13f, -0.08f), new(0.14f, 0f)];
+
+    /// <summary>Velvet tied back to both sides of a way through, d to each side and h high, under a pelmet. n: the side it is seen from.</summary>
+    protected void Mouth(Vector3 foot, Vector3 n, float d, float h, Vector4 color)
+    {
+        float drop = h * 0.14f, wide = d / 1.7f; foreach (int e in new[] { -1, 1 })
+        {
+            // Falls from the top, is caught at the side, opens again below
+            Vector3 P(float u, float v)
+            {
+                float y = h * v, open = v > 0.42f ? 0.12f + 0.62f * MathF.Pow((v - 0.42f) / 0.58f, 0.8f) : 0.12f + 0.16f * MathF.Pow((0.42f - v) / 0.42f, 0.7f); float x = d - (d * open) * u, fold = MathF.Sin(u * MathF.Tau * 5f + v * 1.4f) * (0.05f + 0.05f * (1f - open)); return foot + new Vector3(e * x, y, fold);
+            }
+            On(Mat.Velvet, color); m.Split = 0f; m.BothSides(() => m.Sheet(40, 12, P, new(3f, 7f), false, n)); On(Mat.Brass, Gold); m.Tube(Enumerable.Range(0, 9).Select(i => { float a = MathF.PI * i / 8f; return foot + new Vector3(e * (d - 0.24f * wide * MathF.Sin(a)), h * 0.42f + 0.05f * MathF.Cos(a * 2f), 0.13f * MathF.Cos(a)); }).ToArray(), 0.022f, 7); m.Split = 1.4f;
+        }
+        On(Mat.Velvet, color); m.Split = 0f; foreach (int e in new[] { -1, 1 }) m.BothSides(() => m.Sheet(60, 3, (u, v) => foot + new Vector3((u * 2f - 1f) * d, h - drop + drop * v - drop * 0.214f * (1f - v) * MathF.Abs(MathF.Sin(u * MathF.PI * 5f)), e * (0.12f + 0.025f * MathF.Sin(u * MathF.Tau * 20f))), new(9f, 1.2f), false, Z * e)); On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) m.BothSides(() => m.Sheet(60, 1, (u, v) => foot + new Vector3((u * 2f - 1f) * d, h - drop * 1.12f + drop * 0.143f * v - drop * 0.214f * MathF.Abs(MathF.Sin(u * MathF.PI * 5f)), e * (0.122f + 0.025f * MathF.Sin(u * MathF.Tau * 20f))), new(20f, 0.3f), false, Z * e)); m.Split = 1.4f;
     }
 
     // ---- things that stand around ----

@@ -1,7 +1,7 @@
 using System.Numerics;
 using WebsiteMOTD;
 
-/// <summary>The lobby: a high middle between columns, lower sides. Snack bar in front of you, games on the right, the photo booth on the left.</summary>
+/// <summary>The lobby: a high middle between columns, lower sides. Snack bar in front of you, games on the right, the photo booth and the fortune teller on the left.</summary>
 sealed partial class Lobby : Builder
 {
     const float Z0 = CinemaPlan.LobbyFrom, Z1 = CinemaPlan.LobbyTo, H = CinemaPlan.LobbyHalf, CX = CinemaPlan.ColumnX;
@@ -15,7 +15,7 @@ sealed partial class Lobby : Builder
     public void Build()
     {
         m.Zone = Zone.Lobby;
-        Floor(); Columns(); Ceilings(); Walls(); Chandelier(new(0f, 0f, CinemaPlan.SofaZ)); Sofa(); FilmMachine(); Bar(); Games(); LeftSide(); HallDoors();
+        Floor(); Columns(); Ceilings(); Walls(); Chandelier(new(0f, 0f, CinemaPlan.SofaZ)); Sofa(); FilmMachine(); Bar(); Games(); LeftSide(); HallDoors(); Upstairs();
         foreach (var (x, z) in new[] { (-11.3f, -29f), (11.3f, -29f), (-10.6f, -7.7f), (10.6f, -7.7f) }) Palm(new(x, D, z));
     }
 
@@ -134,22 +134,6 @@ sealed partial class Lobby : Builder
 
     // ---- walls ----
 
-    /// <summary>Walnut below, silk above, a rail between them. From left to right as you look at it.</summary>
-    void Panelling(string name, Vector3 from, Vector3 to, float top, Vector4 silk, params Vector4[] holes)
-    {
-        var r = Vector3.Normalize(to - from); var n = Vector3.Normalize(Vector3.Cross(Y, r)); float w = (to - from).Length(); const float rail = 1.25f; Vector3 At(float x, float y, float d) => from + r * x + Y * y + n * d;
-        On(Mat.Walnut, Walnut); m.Panel(name + " foot", from, r * w, Y * rail, 14f, holes.Select(h => h with { W = MathF.Min(h.W, rail) }).ToArray()); On(Mat.Damask, silk); m.Panel(name + " silk", from + Y * rail, r * w, Y * (top - D - rail), 14f, holes.Where(h => h.W > rail).Select(h => new Vector4(h.X, MathF.Max(0f, h.Y - rail), h.Z, h.W - rail)).ToArray());
-        // Pieces between the holes get skirting, rail and raised fields
-        var cuts = new List<(float, float)>(); float x = 0f; foreach (var h in holes.Where(h => h.Y < 0.2f).OrderBy(h => h.X)) { cuts.Add((x, h.X)); x = h.Z; } cuts.Add((x, w));
-        foreach (var (a, b) in cuts)
-        {
-            if (b - a < 0.12f) continue; void Bar(Mat mat, Vector4 tint, float y0, float y1, float d) { On(mat, tint); m.Oriented(At((a + b) / 2f, (y0 + y1) / 2f, d / 2f), r, Y, n, new((b - a) / 2f, (y1 - y0) / 2f, d / 2f), MathF.Min(0.01f, d * 0.3f), Model.Side.All & ~Model.Side.Back); }
-            Bar(Mat.Noir, Vector4.One, 0f, 0.16f, 0.035f); Bar(Mat.Walnut, DarkWalnut, rail - 0.06f, rail + 0.03f, 0.05f); Bar(Mat.Brass, Gold, rail + 0.03f, rail + 0.055f, 0.03f); int fields = Math.Max(1, (int)MathF.Round((b - a) / 1.15f)); float fw = (b - a) / fields;
-            for (int i = 0; i < fields; i++) { float c = a + (i + 0.5f) * fw; if (fw < 0.35f) continue; On(Mat.Walnut, Rgb(112, 64, 36)); m.Oriented(At(c, 0.68f, 0.012f), r, Y, n, new(fw / 2f - 0.13f, 0.38f, 0.012f), 0.012f, Model.Side.All & ~Model.Side.Back); On(Mat.Brass, OldGold); foreach (var (dx, dy, hx, hy) in new[] { (0f, 0.42f, fw / 2f - 0.09f, 0.006f), (0f, -0.42f, fw / 2f - 0.09f, 0.006f), (fw / 2f - 0.09f, 0f, 0.006f, 0.42f), (-fw / 2f + 0.09f, 0f, 0.006f, 0.42f) }) m.Oriented(At(c + dx, 0.68f + dy, 0.006f), r, Y, n, new(hx, hy, 0.006f), 0f, Model.Side.All & ~Model.Side.Back); }
-        }
-        On(Mat.Brass, Gold); m.Moulding([from + Y * (top - D), to + Y * (top - D)], false, Y, _ => n, [new(0f, -0.30f), new(0.03f, -0.29f), new(0.035f, -0.24f), new(0.06f, -0.23f), new(0.07f, -0.14f), new(0.13f, -0.08f), new(0.14f, 0f)]);
-    }
-
     void Pilaster(Vector3 at, Vector3 n, float top)
     {
         var r = Right(n); On(Mat.Noir); m.Oriented(at + n * 0.09f + Y * 0.2f, r, Y, n, new(0.36f, 0.2f, 0.09f), 0.015f, Model.Side.All & ~Model.Side.Back); float h = top - D - 0.4f; On(Mat.Marble, Rgb(238, 220, 188)); m.Oriented(at + n * 0.07f + Y * (0.4f + h / 2f), r, Y, n, new(0.31f, h / 2f, 0.07f), 0.015f, Model.Side.All & ~Model.Side.Back);
@@ -164,7 +148,7 @@ sealed partial class Lobby : Builder
             Vector3 a = new(s * H, D, s < 0 ? Z0 : Z1), b = new(s * H, D, s < 0 ? Z1 : Z0); Panelling("side", a, b, Side, silk); foreach (float z in Cols) Pilaster(new(s * H, D, z), X * -s, Side);
             // Beside the middle, at the front and at the back
             Panelling("front side", s < 0 ? new(-CX, D, Z0) : new(H, D, Z0), s < 0 ? new(-H, D, Z0) : new(CX, D, Z0), Side, silk);
-            Panelling("back side", s < 0 ? new(-H, D, Z1) : new(CX, D, Z1), s < 0 ? new(-CX, D, Z1) : new(H, D, Z1), Side, silk);
+            Panelling("back side", s < 0 ? new(-H, D, Z1) : new(CX, D, Z1), s < 0 ? new(-CX, D, Z1) : new(H, D, Z1), Side, silk, s < 0 ? [new(H + CinemaPlan.StairLeft, 0f, H + CinemaPlan.StairRight, CinemaPlan.StairDoorHeight)] : []);
             foreach (float z in new[] { Z0, Z1 }) Pilaster(new(s * CX, D, z), Z * (z == Z0 ? 1f : -1f), Beam0);
         }
         // The front, from inside: doors, and over them a greeting
@@ -172,15 +156,15 @@ sealed partial class Lobby : Builder
         On(Mat.Brass, Gold); foreach (int s in new[] { -1, 1 }) { m.Box(new(s * (da - 0.09f), D, Z0), new(s * (da - 0.004f), D + dh + 0.09f, Z0 + 0.06f), 0.012f); m.Box(new(s * (db + 0.004f), D, Z0), new(s * (db + 0.09f), D + dh + 0.09f, Z0 + 0.06f), 0.012f); m.Box(new(s * da, D + dh + 0.004f, Z0), new(s * db, D + dh + 0.09f, Z0 + 0.06f), 0.012f); }
         Neon("enjoy", new(0f, D + 5.2f, Z0 + 0.14f), -X, Y, 1.35f, NeonPink, 1.2f); Tube([new(5.2f, D + 4.2f, Z0 + 0.1f), new(-5.2f, D + 4.2f, Z0 + 0.1f)], NeonTeal, 2.2f, 0.022f, 10f, Shine.Steady, 0f, false, 0.25f, Z);
         Poster("giant goalie", new(0f, D + 2.25f, Z0), -X, 1.75f, null, false); foreach (int s in new[] { -1, 1 }) Sconce(new(s * 1.55f, D + 2.3f, Z0), Z, 0.6f, 5f);
-        // The back: over the bar the boards, left and right the ways into the hall
-        const float ax = CinemaPlan.AisleX, pd = CinemaPlan.PassDoorHalf, ph = CinemaPlan.PassDoorHeight; Panelling("back", new(-CX, D, Z1), new(CX, D, Z1), Nave, silk, new Vector4(CX - ax - pd, 0f, CX - ax + pd, ph), new Vector4(CX + ax - pd, 0f, CX + ax + pd, ph));
+        // The back: over the bar the boards, left and right the ways into the hall, over the left one a window of the lounge upstairs
+        const float ax = CinemaPlan.AisleX, pd = CinemaPlan.PassDoorHalf, ph = CinemaPlan.PassDoorHeight; Panelling("back", new(-CX, D, Z1), new(CX, D, Z1), Nave, silk, new Vector4(CX - ax - pd, 0f, CX - ax + pd, ph), new Vector4(CX + ax - pd, 0f, CX + ax + pd, ph), new Vector4(CX + CinemaPlan.WindowFrom, CinemaPlan.WindowSill - D, CX + CinemaPlan.WindowTo, CinemaPlan.WindowTop - D));
         // Posters and lamps along the sides
-        string[] right = ["resurfacer", "blue line"], left = ["penalty box", "hat trick", "line change"];
-        Poster(left[0], new(-H, D + 2.55f, -28f), Z, 1.75f, "coming"); Poster(left[1], new(-H, D + 2.55f, -22f), Z, 1.75f, "now"); Poster(left[2], new(-H, D + 2.55f, -16.2f), Z, 1.75f, "coming");
+        string[] right = ["resurfacer", "blue line"], left = ["penalty box", "line change"];
+        Poster(left[0], new(-H, D + 2.55f, -22f), Z, 1.75f, "now"); Poster(left[1], new(-H, D + 2.55f, -16.2f), Z, 1.75f, "coming");
         Poster(right[0], new(H, D + 2.55f, -15.4f), -Z, 1.75f, "coming"); Poster(right[1], new(H, D + 2.55f, -10.4f), -Z, 1.75f, "coming");
         foreach (float z in Cols) { Sconce(new(-H + 0.15f, D + 2.9f, z), X, 0.62f, 5f); Sconce(new(H - 0.15f, D + 2.9f, z), -X, 0.62f, 5f); }
-        Poster("five hole", new(-15f, D + 2.4f, Z1), X, 1.9f, "coming"); Poster("breakaway", new(15f, D + 2.4f, Z1), X, 1.9f, "now"); Poster("ghost", new(-15f, D + 2.4f, Z0), -X, 1.9f, "coming"); Poster("twister", new(15f, D + 2.4f, Z0), -X, 1.9f, "now");
-        foreach (float x in new[] { -17.4f, -12.6f, 12.6f, 17.4f }) { Sconce(new(x, D + 2.5f, Z0), Z, 0.6f, 5f); Sconce(new(x, D + 2.5f, Z1), -Z, 0.6f, 5f); }
+        Poster("breakaway", new(15f, D + 2.4f, Z1), X, 1.9f, "now"); Poster("ghost", new(-15f, D + 2.4f, Z0), -X, 1.9f, "coming"); Poster("twister", new(15f, D + 2.4f, Z0), -X, 1.9f, "now");
+        foreach (float x in new[] { -17.4f, -12.6f, 12.6f, 17.4f }) { Sconce(new(x, D + 2.5f, Z0), Z, 0.6f, 5f); if (x > 0f) Sconce(new(x, D + 2.5f, Z1), -Z, 0.6f, 5f); } Sconce(new(-17.1f, D + 2.75f, Z1), -Z, 0.6f, 5f);
         // A door nobody but the staff goes through
         var sd = new Vector3(-18.2f, D, Z1); On(Mat.Walnut, DarkWalnut); m.Box(sd + new Vector3(-0.5f, 0f, -0.05f), sd + new Vector3(0.5f, 2.2f, 0f), 0.01f); On(Mat.Brass, Gold); m.Box(sd + new Vector3(-0.57f, 0f, -0.07f), sd + new Vector3(-0.5f, 2.27f, 0f), 0.01f); m.Box(sd + new Vector3(0.5f, 0f, -0.07f), sd + new Vector3(0.57f, 2.27f, 0f), 0.01f); m.Box(sd + new Vector3(-0.57f, 2.2f, -0.07f), sd + new Vector3(0.57f, 2.27f, 0f), 0.01f); m.Ball(sd + new Vector3(0.4f, 1.0f, -0.1f), 0.032f, 10, 6); m.Box(sd + new Vector3(-0.3f, 1.55f, -0.06f), sd + new Vector3(0.3f, 1.69f, -0.045f), 0.004f); Painted("staff", sd + new Vector3(0f, 1.62f, -0.064f), X, Y, 0.06f, Rgb(40, 16, 12));
     }
@@ -192,7 +176,7 @@ sealed partial class Lobby : Builder
         const float ax = CinemaPlan.AisleX, half = CinemaPlan.PassDoorHalf, h = CinemaPlan.PassDoorHeight; int number = 0;
         foreach (int s in new[] { -1, 1 })
         {
-            float cx = s * ax; var n = -Z; On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) { m.Box(new(cx + e * half, D, Z1 - 0.12f), new(cx + e * (half + 0.13f), D + h + 0.13f, Z1 + 0.02f), 0.02f); On(Mat.Noir); m.Box(new(cx + e * (half + 0.13f), D, Z1 - 0.07f), new(cx + e * (half + 0.34f), D + h + 0.34f, Z1), 0.015f); On(Mat.Brass, Gold); } m.Box(new(cx - half, D + h, Z1 - 0.12f), new(cx + half, D + h + 0.13f, Z1 + 0.02f), 0.02f); On(Mat.Noir); m.Box(new(cx - half - 0.13f, D + h + 0.13f, Z1 - 0.07f), new(cx + half + 0.13f, D + h + 0.34f, Z1), 0.015f);
+            float cx = s * ax; var n = -Z; On(Mat.Brass, Gold); foreach (int e in new[] { -1, 1 }) { m.Box(new(cx + e * (half - 0.004f), D, Z1 - 0.12f), new(cx + e * (half + 0.13f), D + h + 0.13f, Z1 + 0.02f), 0.02f); On(Mat.Noir); m.Box(new(cx + e * (half + 0.13f), D, Z1 - 0.07f), new(cx + e * (half + 0.34f), D + h + 0.34f, Z1), 0.015f); On(Mat.Brass, Gold); } m.Box(new(cx - half, D + h, Z1 - 0.12f), new(cx + half, D + h + 0.13f, Z1 + 0.02f), 0.02f); On(Mat.Noir); m.Box(new(cx - half - 0.13f, D + h + 0.13f, Z1 - 0.07f), new(cx + half + 0.13f, D + h + 0.34f, Z1), 0.015f);
             // The sign above: a lit box under a fan
             var c = new Vector3(cx, D + h + 0.78f, Z1); On(Mat.Paint, Rgb(16, 14, 16, 1.2f)); m.Box(c + new Vector3(-1.5f, -0.33f, -0.2f), c + new Vector3(1.5f, 0.33f, 0f), 0.02f); On(Mat.Brass, Gold); foreach (float y in new[] { -0.35f, 0.31f }) m.Box(c + new Vector3(-1.54f, y, -0.24f), c + new Vector3(1.54f, y + 0.045f, 0f), 0.01f); Neon("auditorium", c - Z * 0.215f, X, Y, 0.32f, NeonRed, 1.5f); foreach (float y in new[] { -0.26f, 0.26f }) Row(c + new Vector3(-1.4f, y, -0.2f), c + new Vector3(1.4f, y, -0.2f), n, 0.14f, 0.02f, Shine.Chase, 4f, 2.4f, 0.09f);
             var f = c + new Vector3(0f, 0.38f, -0.03f); for (int i = 0; i < 7; i++) { float a = MathF.PI * i / 7f, b = MathF.PI * (i + 1) / 7f; m.Split = 0f; m.Shining(i % 2 == 0 ? Rgb(255, 176, 84) : Rgb(84, 214, 200), 0.75f); m.Fill(Outline.Shape([new(MathF.Cos(a) * 0.4f, MathF.Sin(a) * 0.24f), new(MathF.Cos(a) * 1.4f, MathF.Sin(a) * 0.86f), new(MathF.Cos(b) * 1.4f, MathF.Sin(b) * 0.86f), new(MathF.Cos(b) * 0.4f, MathF.Sin(b) * 0.24f)]), p => f + new Vector3(p.X, p.Y, 0f), n); m.Split = 1.4f; } On(Mat.Brass, Gold); for (int i = 0; i <= 7; i++) { float a = MathF.PI * i / 7f; m.Beam(f + new Vector3(MathF.Cos(a) * 0.38f, MathF.Sin(a) * 0.22f, -0.01f), f + new Vector3(MathF.Cos(a) * 1.44f, MathF.Sin(a) * 0.89f, -0.01f), 0.025f, 0.03f); } foreach (float k in new[] { 0.28f, 1f }) m.Tube(Enumerable.Range(0, 19).Select(i => { float a = MathF.PI * i / 18f; return f + new Vector3(MathF.Cos(a) * 1.44f * k, MathF.Sin(a) * 0.89f * k, -0.01f); }).ToArray(), 0.026f, 7);
@@ -238,9 +222,9 @@ sealed partial class Lobby : Builder
     }
 
     /// <summary>A palm in a tub of brass.</summary>
-    void Palm(Vector3 at)
+    void Palm(Vector3 at, float k = 1f)
     {
-        On(Mat.Brass, OldGold); m.Lathe(at, Y, [new(0f, 0f), new(0.2f, 0f), new(0.24f, 0.06f), new(0.29f, 0.4f), new(0.31f, 0.44f), new(0.28f, 0.46f), new(0.26f, 0.42f), new(0f, 0.41f)], 24); On(Mat.Pile, Rgb(96, 66, 40)); m.Tube([at + Y * 0.4f, at + new Vector3(0.03f, 0.8f, 0.01f), at + new Vector3(0.0f, 1.15f, 0.03f)], 0.055f, 8); Fronds(at + new Vector3(0f, 1.12f, 0.03f), 1.05f, 12, (int)(at.X * 7f));
+        On(Mat.Brass, OldGold); m.Lathe(at, Y, new Vector2[] { new(0f, 0f), new(0.2f, 0f), new(0.24f, 0.06f), new(0.29f, 0.4f), new(0.31f, 0.44f), new(0.28f, 0.46f), new(0.26f, 0.42f), new(0f, 0.41f) }.Select(p => p * k).ToArray(), 24); On(Mat.Pile, Rgb(96, 66, 40)); m.Tube([at + Y * (0.4f * k), at + new Vector3(0.03f, 0.8f, 0.01f) * k, at + new Vector3(0.0f, 1.15f, 0.03f) * k], 0.055f * k, 8); Fronds(at + new Vector3(0f, 1.12f, 0.03f) * k, 1.05f * k, 12, (int)(at.X * 7f));
     }
 
     void Fronds(Vector3 at, float size, int count, int seed)
@@ -287,7 +271,7 @@ sealed partial class Lobby : Builder
         for (int i = 0; i + 1 < path.Length; i++) { var a = path[i]; var b = path[i + 1]; float l = (b - a).Length(); var r = (b - a) / l; int ribs = (int)(l / 0.115f); for (int k = 0; k < ribs; k++) { On(Mat.Walnut, k % 6 == 0 ? Rgb(170, 110, 62) : Rgb(108, 58, 32, 1.2f)); if (k % 6 == 0) On(Mat.Brass, Gold); var p = a + r * ((k + 0.5f) * l / ribs) + outs[i] * -0.018f; m.Split = 0f; m.Tube([p + Y * 0.19f, p + Y * 0.915f], k % 6 == 0 ? 0.02f : 0.034f, 6, false, true); m.Split = 1.4f; } Tube([a + r * 0.02f + outs[i] * 0.02f + Y * 1.01f, b - r * 0.02f + outs[i] * 0.02f + Y * 1.01f], NeonGold, 2.0f, 0.012f, 12f, Shine.Steady, 0f, false, 0.12f, outs[i]); }
         // Behind it: shelves up to the boards
         float sz = CinemaPlan.BarShelves + 0.15f; On(Mat.Walnut, Rgb(108, 58, 32)); m.Box(new(-half + 0.05f, D, sz - 0.14f), new(half - 0.05f, D + 0.92f, Z1), 0.01f); On(Mat.Noir); m.Box(new(-half + 0.03f, D + 0.92f, sz - 0.18f), new(half - 0.03f, D + 0.965f, Z1), 0.01f); On(Mat.Brass, Gold); for (int i = 0; i < 8; i++) { float x = -half + 0.6f + i * 1.143f; m.Box(new(x - 0.5f, D + 0.12f, sz - 0.165f), new(x + 0.5f, D + 0.135f, sz - 0.14f)); m.Rod(new(x - 0.08f, D + 0.72f, sz - 0.175f), new(x + 0.08f, D + 0.72f, sz - 0.175f), 0.01f, 6, true); }
-        m.Split = 0f; m.Shining(Rgb(255, 158, 78), 0.24f); m.Picture(new(-half + 0.1f, D + 0.97f, Z1 - 0.03f), X * (2f * half - 0.2f), Y * 1.33f, Vector4.Zero); m.Split = 1.4f; foreach (float y in new[] { 1.38f, 1.82f }) { On(Mat.Glass); m.Box(new(-half + 0.15f, D + y, Z1 - 0.38f), new(half - 0.15f, D + y + 0.012f, Z1 - 0.05f)); On(Mat.Brass, Gold); m.Rod(new(-half + 0.15f, D + y, Z1 - 0.385f), new(half - 0.15f, D + y, Z1 - 0.385f), 0.012f, 6, true); }
+        m.Split = 0f; m.Shining(Rgb(255, 158, 78), 0.24f); m.Picture(new(-half + 0.1f, D + 0.97f, Z1 - 0.034f), X * (2f * half - 0.2f), Y * 1.33f, Vector4.Zero); m.Split = 1.4f; foreach (float y in new[] { 1.38f, 1.82f }) { On(Mat.Glass); m.Box(new(-half + 0.15f, D + y, Z1 - 0.38f), new(half - 0.15f, D + y + 0.012f, Z1 - 0.05f)); On(Mat.Brass, Gold); m.Rod(new(-half + 0.15f, D + y, Z1 - 0.385f), new(half - 0.15f, D + y, Z1 - 0.385f), 0.012f, 6, true); }
         On(Mat.Brass, Gold); for (int k = 0; k <= 4; k++) m.Box(new(-4.42f + k * 2.21f - 0.02f, D + 0.96f, Z1 - 0.4f), new(-4.42f + k * 2.21f + 0.02f, D + 2.3f, Z1 - 0.02f), 0.006f);
         Snacks();
         lamps.Add(Lamp.Panel(zone, new(0f, D + 1.6f, Z1 - 0.12f), X * 4f, Y * -0.55f, L(Rgb(255, 190, 120), 0.8f)));
@@ -305,14 +289,16 @@ sealed partial class Lobby : Builder
     void LeftSide()
     {
         foreach (float zc in new[] { -25.2f, -19f }) Bench(new(-H + 0.5f, D, zc), 2.7f);
-        PhotoBooth();
+        PhotoBooth(); Teller();
         // House rules, framed; and a stand with tickets for the lost and found
-        var rc = new Vector3(-H, D + 2.3f, -9.3f); On(Mat.Brass, Gold); m.Oriented(rc + X * 0.02f, Z, Y, X, new(0.62f, 0.83f, 0.02f), 0.012f); Print("rules", rc + X * 0.045f, Z, Y, 1.5f); lamps.Add(Lamp.Spot(zone, rc + new Vector3(0.6f, 1.4f, 0f), new(-0.55f, -1f, 0f), 20f, 45f, L(WarmGlow, 2.2f))); On(Mat.Brass, Gold); m.Tube([rc + new Vector3(0.02f, 1.02f, 0f), rc + new Vector3(0.2f, 1.1f, 0f), rc + new Vector3(0.3f, 1.05f, 0f)], 0.012f, 6); m.Rod(rc + new Vector3(0.3f, 1.05f, -0.22f), rc + new Vector3(0.3f, 1.05f, 0.22f), 0.03f, 8, true);
+        var rc = new Vector3(-11.75f, D + 2.3f, Z1); On(Mat.Brass, Gold); m.Oriented(rc - Z * 0.02f, X, Y, -Z, new(0.62f, 0.83f, 0.02f), 0.012f); Print("rules", rc - Z * 0.045f, X, Y, 1.5f); lamps.Add(Lamp.Spot(zone, rc + new Vector3(0f, 1.4f, -0.6f), new(0f, -1f, 0.55f), 20f, 45f, L(WarmGlow, 2.2f))); On(Mat.Brass, Gold); m.Tube([rc + new Vector3(0f, 1.02f, -0.02f), rc + new Vector3(0f, 1.1f, -0.2f), rc + new Vector3(0f, 1.05f, -0.3f)], 0.012f, 6); m.Rod(rc + new Vector3(-0.22f, 1.05f, -0.3f), rc + new Vector3(0.22f, 1.05f, -0.3f), 0.03f, 8, true);
     }
 
-    void Bench(Vector3 at, float length)
+    /// <summary>Along z, or along x.</summary>
+    void Bench(Vector3 at, float length, bool aside = false)
     {
-        float l = length / 2f; On(Mat.Walnut, DarkWalnut); m.Box(at + new Vector3(-0.32f, 0.06f, -l), at + new Vector3(0.32f, 0.2f, l), 0.02f); On(Mat.Brass, Gold); foreach (float z in new[] { -l + 0.2f, l - 0.2f }) foreach (float x in new[] { -0.25f, 0.25f }) m.Lathe(at + new Vector3(x, 0f, z), Y, [new(0.02f, 0f), new(0.03f, 0.06f), new(0.03f, 0.07f)], 8); m.Box(at + new Vector3(-0.33f, 0.19f, -l - 0.01f), at + new Vector3(0.33f, 0.215f, l + 0.01f), 0.006f);
-        On(Mat.Velvet, Rgb(20, 104, 104)); int n = 3; for (int i = 0; i < n; i++) { float a = -l + length * i / n + 0.008f, b = -l + length * (i + 1) / n - 0.008f; m.Split = 0f; m.Sheet(14, 12, (u, v) => { float x = MathF.Sin((v - 0.5f) * MathF.PI), z = MathF.Sin((u - 0.5f) * MathF.PI), e = MathF.Pow(MathF.Abs(x), 8f) + MathF.Pow(MathF.Abs(z), 12f); return at + new Vector3(x * 0.32f, 0.212f + 0.225f * MathF.Pow(MathF.Max(0f, 1f - MathF.Min(1f, e)), 0.35f), (a + b) / 2f + z * (b - a) / 2f); }, new(2f, 1.8f), false, Y); m.Split = 1.4f; }
+        Vector3 P(float x, float y, float z) => at + (aside ? new Vector3(z, y, x) : new Vector3(x, y, z));
+        float l = length / 2f; On(Mat.Walnut, DarkWalnut); m.Box(P(-0.32f, 0.06f, -l), P(0.32f, 0.2f, l), 0.02f); On(Mat.Brass, Gold); foreach (float z in new[] { -l + 0.2f, l - 0.2f }) foreach (float x in new[] { -0.25f, 0.25f }) m.Lathe(P(x, 0f, z), Y, [new(0.02f, 0f), new(0.03f, 0.06f), new(0.03f, 0.07f)], 8); m.Box(P(-0.33f, 0.19f, -l - 0.01f), P(0.33f, 0.215f, l + 0.01f), 0.006f);
+        On(Mat.Velvet, Rgb(20, 104, 104)); int n = 3; for (int i = 0; i < n; i++) { float a = -l + length * i / n + 0.008f, b = -l + length * (i + 1) / n - 0.008f; m.Split = 0f; m.Sheet(14, 12, (u, v) => { float x = MathF.Sin((v - 0.5f) * MathF.PI), z = MathF.Sin((u - 0.5f) * MathF.PI), e = MathF.Pow(MathF.Abs(x), 8f) + MathF.Pow(MathF.Abs(z), 12f); return P(x * 0.32f, 0.212f + 0.225f * MathF.Pow(MathF.Max(0f, 1f - MathF.Min(1f, e)), 0.35f), (a + b) / 2f + z * (b - a) / 2f); }, new(2f, 1.8f), false, Y); m.Split = 1.4f; }
     }
 }

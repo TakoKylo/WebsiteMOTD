@@ -40,7 +40,10 @@ sealed partial class Art
 
     public const string MarqueeLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?'\"-:&+#/()$%*";
 
-    /// <summary>One sheet for the posters and the big boards, one for all that is small. With only: the small ones again, the rest as it was.</summary>
+    /// <summary>
+    /// One sheet for the posters and the big boards, one for all that is small. With only: the small ones again, the rest
+    /// as it was. Their sides have to be powers of two, or Unity leaves them uncompressed without a word: 128 MB for one.
+    /// </summary>
     public static void Make(string folder, bool only = false)
     {
         Directory.CreateDirectory(folder);
@@ -54,8 +57,8 @@ sealed partial class Art
             Console.WriteLine($"{file}: {all.Count} prints fill {atlas.Used.filled:0%}, down to {atlas.Used.down:0%}");
         }
         Parallel.Invoke(
-            () => Sheet("label.png", 1, 4096, 4096, Labels),
-            () => { if (!only) Sheet("print.png", 0, 8192, 4096, add => { Posters(add); Boards(add); Street(add); }); },
+            () => Sheet("label.png", 1, 4096, 8192, add => { Labels(add); Some(Foosball, false, add); Some(PhotoBooth, false, add); Teller(add); }),
+            () => { if (!only) Sheet("print.png", 0, 8192, 4096, add => { Posters(add); Boards(add); Street(add); TellerBoards(add); Some(Foosball, true, add); Some(PhotoBooth, true, add); }); },
             () =>
             {
                 if (only) return;
@@ -65,7 +68,7 @@ sealed partial class Art
                 Sign("snacks", "Snack Bar", "Lobster", 210); Sign("popcorn", "Popcorn", "Pacifico", 200); Sign("tickets", "TICKETS", "Limelight", 130, 0.06f); Sign("arcade", "ARCADE", "Righteous", 130, 0.08f);
                 Sign("diner", "Diner", "Lobster", 200); Sign("open", "OPEN 24 HRS", "Righteous", 110, 0.04f); Sign("skates", "SKATES SHARPENED", "Righteous", 110, 0.04f); Sign("while", "while you wait", "Pacifico", 120);
                 Sign("enjoy", "Enjoy the show", "Pacifico", 210); Sign("hotel", "HOTEL", "Righteous", 130); Sign("premiere", "PREMIERE TONIGHT", "Limelight", 110, 0.05f);
-                Sign("coming", "COMING SOON", "Limelight", 100, 0.06f); Sign("now", "NOW SHOWING", "Limelight", 100, 0.06f); Sign("auditorium", "THEATRE", "Limelight", 110, 0.1f); Sign("photos", "PHOTOS", "Righteous", 110, 0.06f);
+                Sign("coming", "COMING SOON", "Limelight", 100, 0.06f); Sign("now", "NOW SHOWING", "Limelight", 100, 0.06f); Sign("auditorium", "THEATRE", "Limelight", 110, 0.1f); Sign("balcony", "BALCONY", "Limelight", 110, 0.12f); Sign("photos", "PHOTOS", "Righteous", 110, 0.06f);
                 Sign("staff", "STAFF ONLY", "Federo", 80, 0.06f); Sign("left", "SEATS 1 - 20", "Federo", 80, 0.05f); Sign("right", "SEATS 20 - 40", "Federo", 80, 0.05f); Sign("office", "BOX OFFICE", "Limelight", 100, 0.06f);
                 Sign("est", "EST. 1927", "Federo", 80, 0.1f); Sign("welcome", "WELCOME", "Limelight", 100, 0.12f); Sign("film", "Film-O-Matic", "Lobster", 180); Sign("bakery", "Bakery", "AbrilFatface", 140); Sign("pawn", "PAWN & PUCK", "Slab", 110, 0.04f);
                 Sign("nut", "Nuts & Bolts", "Lobster", 140); Sign("loans", "SHOE REPAIR", "Graduate", 90, 0.05f);
@@ -74,9 +77,14 @@ sealed partial class Art
                 sdf.Picture().Save(Path.Combine(folder, "letters.png"), true);
                 foreach (var n in names) { var r = sdf[n]; index.signs[n] = [r.X, r.Y, r.Z, r.W, sdf.Aspect(n)]; }
             },
-            () => { if (!only) Slides(Path.Combine(folder, "slides.png")); });
+            () => { if (!only) Slides(Path.Combine(folder, "slides.png")); },
+            () => { if (!only) Backdrops(Path.Combine(folder, "backdrops.png")); });
         File.WriteAllText(Path.Combine(folder, "art.json"), JsonSerializer.Serialize(index));
     }
+
+    /// <summary>What is long and low, and nailed down, fits better below the posters.</summary>
+    static readonly HashSet<string> Low = ["foos side", "booth title", "booth keys", "booth mirror", "caught"];
+    static void Some(Action<Action<string, int, int, Action<SKCanvas, float, float>>> from, bool low, Action<string, int, int, Action<SKCanvas, float, float>> add) => from((name, w, h, draw) => { if (Low.Contains(name) == low) add(name, w, h, draw); });
 
     // ---- tools ----
 

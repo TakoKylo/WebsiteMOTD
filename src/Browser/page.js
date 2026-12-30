@@ -78,6 +78,52 @@
         attempt(() => speed.set.call(m, own * rate));
     }
 
+    // ---- how often it is drawn -----------------------------------------------------------------------------------
+    // With nothing in the queue the screens show the server's page, which mostly stands still. One small thing on it
+    // that moves without end has all of it drawn at the rate of the player's monitor, and that takes ten times what a
+    // film does. Across the rink nobody can tell, so there it moves in steps.
+    const Step = 50, Settled = 3000;                // milliseconds
+    const loops = new Map(), due = new Map();       // endless animations, and what scripts want to do for the next picture
+    const nextFrame = window.requestAnimationFrame, noFrame = window.cancelAnimationFrame;
+    let calm = 0, settling = 0, searched = 0, number = 0;
+    function slow(on) {
+        if (on === !!calm) return;
+        if (on) {
+            window.requestAnimationFrame = work => { due.set(--number, work); return number; };
+            window.cancelAnimationFrame = id => { if (!due.delete(id)) noFrame.call(window, id); };
+            calm = setInterval(step, Step);
+            return;
+        }
+        calm = clearInterval(calm);
+        window.requestAnimationFrame = nextFrame;
+        window.cancelAnimationFrame = noFrame;
+        loops.forEach((_, a) => attempt(() => { if (a.playState === 'paused') a.play(); }));
+        loops.clear();
+        due.forEach(work => nextFrame.call(window, work));
+        due.clear();
+    }
+    function step() {
+        const now = performance.now();
+        if (now - searched > 1000) {
+            searched = now;
+            for (const a of document.getAnimations()) attempt(() => {
+                if (loops.has(a) || a.playState !== 'running' || a.timeline !== document.timeline || a.effect.getComputedTiming().iterations !== Infinity) return;
+                a.pause();
+                loops.set(a, now);
+            });
+        }
+        loops.forEach((at, a) => {
+            if (a.playState !== 'paused') { loops.delete(a); return; }      // it is gone, or the page has started it anew
+            a.currentTime += (now - at) * a.playbackRate;
+            loops.set(a, now);
+        });
+        if (due.size) nextFrame.call(window, time => {
+            const works = [...due.values()];
+            due.clear();
+            works.forEach(work => { try { work(time); } catch (e) { reportError(e); } });
+        });
+    }
+
     // ---- what the page looks like --------------------------------------------------------------------------------
     // A list to choose from opens a window of its own, which the game can't show. This kind stays in the page.
     // The rest is what an ad blocker does as well, for when it isn't there.
@@ -196,6 +242,7 @@
         if ('hush' in to) hush = to.hush;
         if ('stays' in to) stays = to.stays;
         if ('attended' in to) attended = to.attended;
+        if ('calm' in to) slow(to.calm);
         adjustAll();
         if (world && youtube) { style('bare', bare); if (hub && location.pathname === '/watch') style('wide', wide); }
         if (to.watch && !watching) {
@@ -210,7 +257,15 @@
                 for (const event of ['playing', 'pause', 'ended', 'seeked', 'error']) document.addEventListener(event, report, true);
             }
         }
-        if (hub) frames.forEach((_, frame) => post(frame, Object.assign({ __motd: 'set' }, to)));
+        if (!hub) return;
+        frames.forEach((_, frame) => post(frame, Object.assign({ __motd: 'set' }, to)));
+        if ('world' in to || 'attended' in to) settle();
+    }
+    // Whoever has it in front of them in the browser, or a video on it, gets every picture.
+    function settle() {
+        clearTimeout(settling);
+        if (calm) set({ calm: false });
+        if (world && !attended && !show) settling = setTimeout(() => set({ calm: true }), Settled);
     }
     const post = (frame, message) => attempt(() => { if (frame.closed) frames.delete(frame); else frame.postMessage(message, '*'); });
     window.addEventListener('message', e => {
@@ -219,7 +274,7 @@
         e.stopImmediatePropagation();
         if (hub) {
             if (!e.source || e.source === window) return;
-            if (m.__motd === 'here') { frames.set(e.source, {}); post(e.source, { __motd: 'set', world, volume, own, hush, stays, watch: watching }); }
+            if (m.__motd === 'here') { frames.set(e.source, {}); post(e.source, { __motd: 'set', world, volume, own, hush, stays, watch: watching, calm: !!calm }); }
             else if (m.__motd === 'video' && frames.has(e.source)) frames.set(e.source, m);
         }
         else if (e.source === window.top) {
@@ -266,6 +321,7 @@
             calm: 0, asked: now, jumped: -1e9, jumps: 0, judge: false, lead: 0.4, rate: 1, length: 0, title: '', fine: now,
         });
         if (show.at > 0) show.clock = { at: now, seconds: show.at };
+        settle();
         set({ watch: true, hush: show.hold });
         show.timer = setInterval(run, 200);
     }
@@ -274,6 +330,7 @@
         clearInterval(show.timer);
         show = null;
         set({ hush: false });
+        settle();
     }
     function over(s) {
         if (s.over) return;

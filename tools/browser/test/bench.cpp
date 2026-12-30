@@ -290,7 +290,8 @@ static int Run(const Options& o) {
         if (GetForegroundWindow() != front) { front = GetForegroundWindow(); stolen++; }
         if (o.windows) LookForWindows();
         if (o.input && measuring && at - stepAt > 60) {
-            // Clicks into the text field at (200, 200), types, selects all, copies, and pastes twice; then the button at (200, 300).
+            // Clicks into the text field at (200, 200), types, selects all, goes to the end and types more; then the button at (200, 300).
+            // Nothing with the clipboard: that is the one of whoever runs this.
             auto mouse = [&](int kind, int x, int y, int buttons, int clicks) { MouseInput m{ kind, x, y, 0, buttons, clicks, 0, 0, 0 }; Motd_Mouse(page, &m); };
             auto key = [&](int vk, int mod, const wchar_t* text) { Motd_Key(page, 1, vk, mod, 0, text); Motd_Key(page, 0, vk, mod, 0, L""); };
             stepAt = at;
@@ -302,9 +303,9 @@ static int Run(const Options& o) {
             case 4: Motd_Type(page, L" \u00e9\u4f60\U0001F600"); break;
             case 5: key(VK_LEFT, 0, L""); key(VK_BACK, 0, L""); break;
             case 6: key('A', 2, L""); break;
-            case 7: key('C', 2, L""); break;
-            case 8: key(VK_END, 0, L""); break;
-            case 9: key('V', 2, L""); break;
+            case 7: key(VK_END, 0, L""); break;
+            case 8: Motd_Type(page, L" more"); break;
+            case 9: break;
             case 10: mouse(0, 200, 300, 0, 0); break;
             case 11: mouse(1, 200, 300, 1, 1); break;
             case 12: mouse(2, 200, 300, 0, 1); break;

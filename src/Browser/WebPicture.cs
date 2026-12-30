@@ -1,4 +1,5 @@
 using System;
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -8,10 +9,10 @@ namespace WebsiteMOTD
     /// <summary>
     /// A page's picture as a texture of the game's that stays the same one while the pictures change.
     ///
-    /// The browser draws on the graphics card, and its pictures come over in textures that both can read, a few of
-    /// them in turn. Each new one is drawn into <see cref="Texture"/>, so nobody else has to know about the turns, and
-    /// so that it can have smaller versions of itself for far away. No pixel goes through the processor, unless the
-    /// game draws with something else than Direct3D 11.
+    /// WebView2 draws on the graphics card, and its pictures come over in textures that both can read, a few of them in
+    /// turn. Each new one is drawn into <see cref="Texture"/>, so nobody else has to know about the turns, and so that
+    /// it can have smaller versions of itself for far away. No pixel goes through the processor, unless the game draws
+    /// with something else than Direct3D 11. Steam's browser only has them in memory.
     /// </summary>
     internal sealed class WebPicture
     {
@@ -20,7 +21,8 @@ namespace WebsiteMOTD
         private int set;
         private Texture last;               // what Texture was drawn from
 
-        private Texture2D bytes;
+        private Texture2D bytes;            // for pictures that come in memory
+        private bool isTaken, hasGaps;
         private long number;
 
         /// <param name="forTheWorld">It hangs somewhere in the rink: it gets smaller versions for looking at it from
@@ -38,11 +40,35 @@ namespace WebsiteMOTD
         {
             if (Native.Motd_Take(page, out var frame) != 0) return Draw(Shared(frame));
             if (Native.Motd_AsBytes(page) != 0 && Read(page)) return Draw(bytes);
-            // The card forgets such textures now and then, as when the game goes full screen. A page that stands
-            // still would stay black.
-            if (Texture && !Texture.IsCreated() && last) return Draw(last);
-            return false;
+            return Restore();
         }
+
+        /// <summary>
+        /// A picture in memory that is only there for this moment: four bytes a pixel, its top row first. There is
+        /// nothing in it where the page has no background, which is white in any other browser.
+        /// </summary>
+        public unsafe void Take(IntPtr pixels, int width, int height)
+        {
+            if (pixels == IntPtr.Zero || width <= 0 || height <= 0) return;
+            var room = Room(width, height);
+            UnsafeUtility.MemCpy(NativeArrayUnsafeUtility.GetUnsafePtr(room), (void*)pixels, room.Length);
+            isTaken = hasGaps = true;
+        }
+
+        /// <summary>For pictures from <see cref="Take"/>. True if there was one, or if <see cref="Texture"/> is another one now.</summary>
+        public bool Update()
+        {
+            if (!isTaken) return Restore();
+            isTaken = false;
+            bytes.Apply(false);
+            return Draw(bytes);
+        }
+
+        /// <summary>
+        /// The card forgets such textures now and then, as when the game goes full screen. A page that stands still
+        /// would stay black.
+        /// </summary>
+        private bool Restore() => Texture && !Texture.IsCreated() && last && Draw(last);
 
         public void Destroy()
         {
@@ -50,8 +76,8 @@ namespace WebsiteMOTD
             if (bytes) Object.Destroy(bytes);
             if (Texture) Object.Destroy(Texture);
             bytes = null;
-
             Texture = null;
+            isTaken = false;
         }
 
         private void Forget()
@@ -81,10 +107,9 @@ namespace WebsiteMOTD
             return texture;
         }
 
-        private unsafe bool Read(int page)
+        /// <summary>The memory of the texture for such pictures. What is written there needs no other way to the card.</summary>
+        private NativeArray<byte> Room(int width, int height)
         {
-            // Asks first how much there is: the page may have been made bigger.
-            if (Native.Motd_Read(page, IntPtr.Zero, 0, number, out int width, out int height, out _) <= 0) return false;
             if (!bytes || bytes.width != width || bytes.height != height)
             {
                 if (bytes) Object.Destroy(bytes);
@@ -94,8 +119,14 @@ namespace WebsiteMOTD
                     wrapMode = TextureWrapMode.Clamp,
                 };
             }
-            // Straight into the texture's own memory.
-            var room = bytes.GetRawTextureData<byte>();
+            return bytes.GetRawTextureData<byte>();
+        }
+
+        private unsafe bool Read(int page)
+        {
+            // Asks first how much there is: the page may have been made bigger.
+            if (Native.Motd_Read(page, IntPtr.Zero, 0, number, out int width, out int height, out _) <= 0) return false;
+            var room = Room(width, height);
             int read = Native.Motd_Read(page, (IntPtr)NativeArrayUnsafeUtility.GetUnsafePtr(room), room.Length, number, out _, out _, out long now);
             if (read != room.Length) return false;      // another size again in this very moment
             number = now;
@@ -120,15 +151,43 @@ namespace WebsiteMOTD
                 };
             }
             var before = RenderTexture.active;
-            if (forTheWorld)
+            if (!hasGaps || !DrawOnWhite(from))
             {
-                Graphics.Blit(from, Texture);
-                Texture.GenerateMips();
+                if (forTheWorld) Graphics.Blit(from, Texture);
+                else Graphics.Blit(from, Texture, new Vector2(1f, -1f), new Vector2(0f, 1f));
             }
-            else Graphics.Blit(from, Texture, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            if (forTheWorld) Texture.GenerateMips();
             RenderTexture.active = before;
             last = from;
             Count++;
+            return true;
+        }
+
+        private static Material blending;
+
+        private bool DrawOnWhite(Texture from)
+        {
+            if (!blending)
+            {
+                var shader = Shader.Find("UI/Default") ?? Shader.Find("Sprites/Default");
+                if (!shader) return false;
+                blending = new Material(shader) { name = "MOTD Page", hideFlags = HideFlags.HideAndDontSave };
+            }
+            blending.mainTexture = from;
+            RenderTexture.active = Texture;
+            GL.Clear(false, true, Color.white);
+            GL.PushMatrix();
+            GL.LoadOrtho();
+            blending.SetPass(0);
+            float below = forTheWorld ? 0f : 1f, above = 1f - below;
+            GL.Begin(GL.QUADS);
+            GL.Color(Color.white);
+            GL.TexCoord2(0f, below); GL.Vertex3(0f, 0f, 0f);
+            GL.TexCoord2(0f, above); GL.Vertex3(0f, 1f, 0f);
+            GL.TexCoord2(1f, above); GL.Vertex3(1f, 1f, 0f);
+            GL.TexCoord2(1f, below); GL.Vertex3(1f, 0f, 0f);
+            GL.End();
+            GL.PopMatrix();
             return true;
         }
     }

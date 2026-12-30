@@ -11,7 +11,8 @@ namespace WebsiteMOTD
     /// in the cinema. <see cref="MOTDWorldScreen"/> has the screens, here is what is on them.
     ///
     /// Most of what gets queued plays on the stage (stage.html), which stays loaded between two videos. The rest is
-    /// shown as the page it is, and page.js finds its video. Both say the same things about it.
+    /// shown as the page it is, and page.js finds its video. Both say the same things about it. Steam's browser can't
+    /// have the stage: there the player that would be on it is the page.
     /// </summary>
     internal static class ScreenPage
     {
@@ -26,10 +27,13 @@ namespace WebsiteMOTD
         private static string address;          // what is on, as it was asked for
         private static QueueLink link;
         private static long item;               // its number in the queue, 0 for the server's own page
-        private static bool plain;              // the stage could not show it, so it is shown as a page
-        private static float plainUntil;
+        private static bool plain;              // its player could not show it, so it is shown as the page it is on
         private static bool isReady;
+        private static float hopeUntil = float.MaxValue;    // there has to be a video by then, on a page that is there for one
         private static float loadedAt;
+
+        /// <summary>Whether it is shown in its site's player for embedding.</summary>
+        private static bool HasPlayer => item != 0 && link.Kind != null && !plain;
 
         public static bool IsOpen => page != null;
 
@@ -57,7 +61,7 @@ namespace WebsiteMOTD
             if (page != null || !Browser.Load()) return;
             dead = false;
             Measure(out int width, out int height, out float scale);
-            page = new WebPage("Screen", width, height, scale, forTheWorld: true);
+            page = WebPage.Open("Screen", width, height, scale, forTheWorld: true);
             page.Said += Hear;
         }
 
@@ -137,14 +141,16 @@ namespace WebsiteMOTD
 
         private static void Start()
         {
-            if (item != 0 && link.Kind != null && !plain)
+            hopeUntil = float.MaxValue;
+            if (HasPlayer && page.HasStage)
             {
                 if (onStage) Play();
                 else page.Go(Browser.Stage);        // and it will say when it is there
                 return;
             }
             onStage = false;
-            page.Go(item != 0 ? link.Url : address);
+            if (plain || HasPlayer) hopeUntil = Time.unscaledTime + FallbackSeconds;
+            page.Go(item == 0 ? address : HasPlayer ? link.Alone(QueueSync.Elapsed(item)) : link.Url);
         }
 
         /// <summary>Nothing to show: whatever plays stops.</summary>
@@ -165,6 +171,7 @@ namespace WebsiteMOTD
             item = LoadedItem = 0;
             LoadedTitle = null;
             HasBegun = CameLate = plain = isReady = false;
+            hopeUntil = float.MaxValue;
         }
 
         private static string Item(string more) => "{item:" + item + ",base:" + Number(link.From) + ",at:" + Number(Math.Max(0, QueueSync.Elapsed(item)))
@@ -207,10 +214,10 @@ namespace WebsiteMOTD
             if (page.Tick()) isNew = true;
             Shrink();
             if (HasBegun && !page.Asleep) page.ExpectPictures();
-            if (plain && !isReady && plainUntil < Time.unscaledTime)
+            if (!isReady && hopeUntil < Time.unscaledTime)
             {
-                plainUntil = float.MaxValue;
-                QueueSync.Tell("failed:" + item + ":youtube");
+                hopeUntil = float.MaxValue;
+                QueueSync.Tell("failed:" + item + ":" + (plain ? "youtube" : "silent"));
             }
         }
 
@@ -228,16 +235,16 @@ namespace WebsiteMOTD
                     onStage = false;
                     break;
                 case "loaded":
-                    if (item == 0 || onStage || rest == Browser.Stage || LoadedItem != 0) break;
+                    if (item == 0 || HasPlayer || rest == Browser.Stage || LoadedItem != 0) break;      // a player says when it is ready
                     Loaded();
                     break;
                 case "title":
-                    // Not every page has a name for its video, but it has one for itself.
-                    if (item != 0 && !onStage && !string.IsNullOrWhiteSpace(rest) && !rest.StartsWith("http")) LoadedTitle = QueueTitles.Of(address) ?? rest;
+                    // Not every page has a name for its video, but it has one for itself. Not so the players, but for YouTube's.
+                    if (item != 0 && (!HasPlayer || link.IsYouTube && !page.HasStage) && !string.IsNullOrWhiteSpace(rest) && !rest.StartsWith("http")) LoadedTitle = QueueTitles.Of(address) ?? rest;
                     break;
                 case "broken":
                     // With an answer from the site there is at least something to look at.
-                    if (item != 0 && (link.Kind == null || plain) && rest.Split(':') is { Length: > 1 } parts && parts[1] == "0") QueueSync.Tell("failed:" + item + ":page");
+                    if (item != 0 && !(HasPlayer && page.HasStage) && rest.Split(':') is { Length: > 1 } parts && parts[1] == "0") QueueSync.Tell("failed:" + item + ":page");
                     break;
                 case "again":
                     onStage = false;
@@ -264,15 +271,16 @@ namespace WebsiteMOTD
             string word = parts[0];
             if (word == "page")
             {
-                page.Run("__motd.set({world:true,volume:" + Number(volume) + ",attended:" + Truth(attended) + "})");
+                bool isPlayer = HasPlayer && !page.HasStage;     // with nothing around it that somebody could want to click on
+                page.Run("__motd.set({world:true,volume:" + Number(volume) + ",attended:" + Truth(attended) + (isPlayer ? ",stays:true" : "") + "})");
                 if (item != 0 && !onStage && !message.EndsWith(Browser.Stage)) page.Run("__motd.begin(" + Item("") + ")");
                 return;
             }
             if (word == "stage")
             {
-                if (item != 0 && (link.Kind == null || plain)) return;      // it was still on its way when something else came up
+                if (item != 0 && !HasPlayer) return;    // it was still on its way when something else came up
                 onStage = true;
-                if (item != 0) Play();
+                if (HasPlayer) Play();
                 return;
             }
             // From an item that is over the page may still have something to say.
@@ -313,12 +321,11 @@ namespace WebsiteMOTD
 
         private static void Refused(string why)
         {
-            Plugin.Log("The stage can't show item " + item + ": " + why);
-            // Some videos may only be watched on YouTube itself. So there.
-            if (link.IsYouTube && !plain && why.StartsWith("youtube-"))
+            Plugin.Log("Item " + item + " can't be shown: " + why);
+            // Some videos may only be watched on YouTube itself. So there. The stage says why, by a number.
+            if (link.IsYouTube && !plain && why.StartsWith(page.HasStage ? "youtube-" : "youtube"))
             {
                 plain = true;
-                plainUntil = Time.unscaledTime + FallbackSeconds;
                 Start();
             }
             else QueueSync.Tell("failed:" + item + ":" + why);

@@ -9,7 +9,9 @@ namespace WebsiteMOTD
 {
     /// <summary>
     /// Single decision point for whether the native WebView2 plugin may be used
-    /// this session, and the crash-recovery machinery behind it.
+    /// this session, and the crash-recovery machinery behind it. The same goes for
+    /// Steam's browser, for players who have switched to that one: it needs neither
+    /// Windows nor WebView2, the rest is the same (<see cref="UsesSteam"/>).
     ///
     /// The browser itself runs in processes of its own, and whatever goes wrong there
     /// the plugin survives. A crash in the plugin (<see cref="Native.File"/>) or in the
@@ -33,8 +35,8 @@ namespace WebsiteMOTD
     ///                    session and retry next launch; after a second crash, disable
     ///                    persistently until the user re-enables. One clean session
     ///                    resets the counter.
-    ///   • Manual switch — <c>webview_enabled</c> in ClientMOTD.json, toggled live via
-    ///                    <c>/motd webview on|off</c>.
+    ///   • Manual switch — <c>webview_enabled</c> and <c>steam_browser</c> in
+    ///                    ClientMOTD.json, toggled live via <c>/motd webview on|off|steam</c>.
     /// </summary>
     internal static class WebViewGate
     {
@@ -47,6 +49,7 @@ namespace WebsiteMOTD
         private const int MaxCrashesBeforePersistentDisable = 2;
 
         private static bool _initialized;
+        private static bool _isClient;
         private static bool _platformOk;
         private static string _envReason;          // non-null => an environment precondition failed
         private static bool _safeModeThisSession;  // a prior crash disabled us for this run
@@ -67,10 +70,26 @@ namespace WebsiteMOTD
             get
             {
                 if (!_initialized) Initialize();
-                return _platformOk
-                    && (_envReason == null || _userForcedOn)
+                return _isClient
+                    && (UsesSteam || _platformOk && (_envReason == null || _userForcedOn))
                     && !_safeModeThisSession
                     && ClientConfig.WebViewEnabled;
+            }
+        }
+
+        /// <summary>
+        /// Whether the pages in the game are in the browser that is part of Steam
+        /// (<see cref="SteamPage"/>), which there is on every system.
+        /// </summary>
+        public static bool UsesSteam => ClientConfig.SteamBrowser;
+
+        /// <summary>Whether that would bring the browser to somebody who has none otherwise.</summary>
+        public static bool CouldUseSteam
+        {
+            get
+            {
+                if (!_initialized) Initialize();
+                return _isClient && !UsesSteam && (!_platformOk || _envReason != null);
             }
         }
 
@@ -80,8 +99,9 @@ namespace WebsiteMOTD
             get
             {
                 if (!_initialized) Initialize();
-                if (!_platformOk) return "the in-game browser only works on Windows";
-                if (_envReason != null && !_userForcedOn) return _envReason;
+                if (!_isClient) return _envReason;
+                if (!UsesSteam && !_platformOk) return "the in-game browser only works on Windows";
+                if (!UsesSteam && _envReason != null && !_userForcedOn) return _envReason;
                 if (_safeModeThisSession) return _safeModeReason;
                 if (!ClientConfig.WebViewEnabled)
                     return "you turned the in-game browser off (type /motd webview on to re-enable)";
@@ -101,7 +121,8 @@ namespace WebsiteMOTD
             _notified = _toldOfQueue = false;
             _userForcedOn = false;
 
-            if (Plugin.IsHeadless())
+            _isClient = !Plugin.IsHeadless();
+            if (!_isClient)
             {
                 _platformOk = false;
                 _envReason = "dedicated server (no renderer)";
@@ -130,7 +151,8 @@ namespace WebsiteMOTD
 
             Plugin.Log("WebViewGate: allowed=" + Allowed
                 + (Allowed ? "" : " (" + DisabledReason + ")")
-                + " [platformOk=" + _platformOk
+                + " [steam=" + UsesSteam
+                + ", platformOk=" + _platformOk
                 + ", env=" + (_envReason ?? "ok")
                 + ", safeMode=" + _safeModeThisSession
                 + ", configEnabled=" + ClientConfig.WebViewEnabled
@@ -284,7 +306,7 @@ namespace WebsiteMOTD
 
         private static void TellReasonOnce(bool onConnect)
         {
-            if (_notified || !_platformOk) return;
+            if (_notified || !UsesSteam && !_platformOk) return;
             // On join, only surface the "surprising" reasons — a crash safe-mode or a
             // missing runtime. Don't nag players who deliberately turned it off; they'll
             // still get told (with re-enable steps) if they actively try to open a page.
@@ -294,7 +316,33 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Handle the <c>/motd webview [on|off]</c> chat sub-command. Empty/other =
+        /// Switches the in-game browser on: Steam's, or the one that Windows has.
+        /// </summary>
+        public static void SwitchOn(bool steam)
+        {
+            if (UsesSteam != steam)
+            {
+                // Pages of the one can't go on in the other.
+                try { MOTDUI.Hide(); } catch { }
+                try { MOTDWorldScreen.DestroyScreens(); } catch { }
+            }
+            ClientConfig.SteamBrowser = steam;
+            ClientConfig.WebViewEnabled = true;
+            ClientConfig.WebViewCrashCount = 0; // manual re-enable = fresh start
+            _safeModeThisSession = false;
+            _userForcedOn = true;               // override a pre-flight env block if the user insists
+            _notified = false;
+            Browser.Retry();
+            try { Plugin.RefreshWorldScreens(); } catch { }
+            Plugin.LocalChat(!Allowed
+                ? "In-game browser enabled, but still unavailable: " + DisabledReason
+                : steam
+                ? "In-game browser turned ON, the one that is part of Steam. It is new in here, and has only been tried on Windows. Type /motd webview off to turn it off again."
+                : "In-game browser turned ON. Open a page (Ctrl+F2 or /web) to use it.");
+        }
+
+        /// <summary>
+        /// Handle the <c>/motd webview [on|off|steam]</c> chat sub-command. Empty/other =
         /// report status.
         /// </summary>
         public static void HandleChatToggle(string sub)
@@ -312,23 +360,15 @@ namespace WebsiteMOTD
                 return;
             }
 
-            if (sub == "on" || sub == "enable" || sub == "1")
+            if (sub == "on" || sub == "enable" || sub == "1" || sub == "steam")
             {
-                ClientConfig.WebViewEnabled = true;
-                ClientConfig.WebViewCrashCount = 0; // manual re-enable = fresh start
-                _safeModeThisSession = false;
-                _userForcedOn = true;               // override a pre-flight env block if the user insists
-                _notified = false;
-                Browser.Retry();
-                try { Plugin.RefreshWorldScreens(); } catch { }
-                Plugin.LocalChat(Allowed
-                    ? "In-game browser turned ON. Open a page (Ctrl+F2 or /web) to use it."
-                    : "In-game browser enabled, but still unavailable: " + DisabledReason);
+                // Without Windows there is only the one.
+                SwitchOn(sub == "steam" || !Browser.IsSupportedPlatform);
                 return;
             }
 
             Plugin.LocalChat(Allowed
-                ? "In-game browser: ON."
+                ? UsesSteam ? "In-game browser: ON, the one that is part of Steam." : "In-game browser: ON."
                 : "In-game browser: OFF — " + DisabledReason);
         }
 

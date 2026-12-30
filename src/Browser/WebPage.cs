@@ -6,26 +6,18 @@ namespace WebsiteMOTD
     /// <summary>
     /// One page of the browser. It lives in processes of its own, so the game never waits for it: everything asked of
     /// it happens a little later, and what it has to say arrives in <see cref="Tick"/>.
+    ///
+    /// There are two kinds: <see cref="EdgePage"/> is Windows' own browser, <see cref="SteamPage"/> the one that Steam
+    /// has on every system.
     /// </summary>
-    internal sealed class WebPage
+    internal abstract class WebPage
     {
-        private readonly int id;
-        private readonly string name;
-        private readonly bool forTheWorld;
-        private char[] heard = new char[2048];
-        private bool closed, asleep, muted;
-
         // A page that crashes every time must not be loaded for ever.
         private const int Crashes = 3;
         private const float CrashSeconds = 300f;
         private int crashes;
         private float crashedAt = float.MinValue;
-
-        // Windows may stop handing out pictures without a word.
-        private const float StillSeconds = 5f, AnswerSeconds = 2f;
-        private long arrived = -1;
-        private float arrivedAt;
-        private bool isAsked;
+        private bool asleep, muted;
 
         /// <summary>
         /// What the page says: a word, and what goes with it.
@@ -41,29 +33,40 @@ namespace WebsiteMOTD
         /// </summary>
         public event Action<string, string> Said;
 
-        public WebPicture Picture { get; }
-        public bool CanGoBack { get; private set; }
-        public bool CanGoForward { get; private set; }
+        protected string Name { get; }
+        protected bool IsClosed { get; private set; }
 
-        public WebPage(string name, int width, int height, float scale, bool forTheWorld)
+        public WebPicture Picture { get; }
+        public bool CanGoBack { get; protected set; }
+        public bool CanGoForward { get; protected set; }
+
+        protected WebPage(string name, int width, int height, bool forTheWorld)
         {
-            this.name = name;
-            this.forTheWorld = forTheWorld;
-            Browser.Prepare();
+            Name = name;
             Picture = new WebPicture(forTheWorld);
-            id = Native.Motd_Open(width, height, scale, 0);
-            Native.Motd_RunOnEveryPage(id, Browser.Resource("page.js"));
             Plugin.Log(name + " page opened, " + width + "x" + height + ".");
         }
 
-        public void Go(string url) => Native.Motd_Go(id, url);
-        public void Run(string script) => Native.Motd_Run(id, script);
-        public void Back() => Native.Motd_History(id, -1);
-        public void Forward() => Native.Motd_History(id, 1);
-        public void Reload() => Native.Motd_History(id, 0);
-
+        /// <summary>After <see cref="Browser.Load"/> has said that there is a browser.</summary>
         /// <param name="scale">How many pixels of the picture go into one of the page's.</param>
-        public void Resize(int width, int height, float scale) => Native.Motd_Size(id, width, height, scale);
+        public static WebPage Open(string name, int width, int height, float scale, bool forTheWorld)
+        {
+            if (WebViewGate.UsesSteam) return new SteamPage(name, width, height, scale, forTheWorld);
+            return new EdgePage(name, width, height, scale, forTheWorld);
+        }
+
+        /// <summary>
+        /// Whether it can have the stage, stage.html, with the sites' players in it. That takes scripts in the frames
+        /// of a page. Without it each of those players is a page of its own.
+        /// </summary>
+        public abstract bool HasStage { get; }
+
+        public abstract void Go(string url);
+        public abstract void Run(string script);
+        public abstract void Back();
+        public abstract void Forward();
+        public abstract void Reload();
+        public abstract void Resize(int width, int height, float scale);
 
         /// <summary>While nobody can see the page its pictures stay where they are. It goes on running, and can be heard.</summary>
         public bool Asleep
@@ -73,10 +76,10 @@ namespace WebsiteMOTD
             {
                 if (asleep == value) return;
                 asleep = value;
-                arrived = -1;
-                Native.Motd_Sleep(id, value ? 1 : 0);
+                Sleep(value);
             }
         }
+        protected abstract void Sleep(bool on);
 
         /// <summary>No sound from it at all, whatever its scripts do. How loud it is otherwise is up to page.js.</summary>
         public bool Muted
@@ -85,119 +88,44 @@ namespace WebsiteMOTD
             {
                 if (muted == value) return;
                 muted = value;
-                Native.Motd_Mute(id, value ? 1 : 0);
+                Mute(value);
             }
         }
+        protected abstract void Mute(bool on);
 
         /// <summary>Puts the page away like a tab in the background: it draws nothing and gives memory back.</summary>
-        public void Show(bool visible) => Native.Motd_Show(id, visible ? 1 : 0);
+        public abstract void Show(bool visible);
 
-        public void Mouse(Native.Mouse input) => Native.Motd_Mouse(id, ref input);
-        public void Key(bool down, int key, int modifiers = 0, bool repeat = false, string text = "") => Native.Motd_Key(id, down ? 1 : 0, key, modifiers, repeat ? 1 : 0, text);
-        public void Type(string text) => Native.Motd_Type(id, text);
+        public abstract void Mouse(Native.Mouse input);
+        public abstract void Key(bool down, int key, int modifiers = 0, bool repeat = false, string text = "");
+        public abstract void Type(string text);
 
         /// <summary>Every frame. True if there is a new picture.</summary>
-        public bool Tick()
-        {
-            // Not without end: a script can say things faster than they are read.
-            for (int i = 0; i < 200 && !closed; i++)
-            {
-                string message = Next();
-                if (message == null) break;
-                try { Hear(message); }
-                catch (Exception e) { Plugin.LogError(name + " page, " + message + ": " + e); }
-            }
-            return !closed && !asleep && Picture.Update(id);
-        }
+        public abstract bool Tick();
 
-        /// <summary>
-        /// While a video plays there have to be new pictures. If none come from Windows, the browser is asked for them
-        /// one by one, which takes a lot more of the processor. But a sound has nothing to show either, nor has a video
-        /// that waits for its site. So the page has to draw something first, and only if that doesn't arrive it is Windows.
-        /// </summary>
-        public void ExpectPictures()
-        {
-            long now = Native.Motd_Arrived(id);
-            if (now != arrived || asleep || !Application.isFocused)
-            {
-                arrived = now;
-                arrivedAt = Time.unscaledTime;
-                isAsked = false;
-            }
-            else if (!isAsked)
-            {
-                if (Time.unscaledTime - arrivedAt < StillSeconds) return;
-                isAsked = true;
-                Run("__motd.draw()");
-            }
-            else if (Time.unscaledTime - arrivedAt > StillSeconds + AnswerSeconds)
-            {
-                arrivedAt = float.MaxValue;     // once is enough
-                Native.Motd_TakeSlowRoad(id);
-            }
-        }
+        /// <summary>Every frame in which a video plays: there have to be new pictures.</summary>
+        public abstract void ExpectPictures();
 
         public void Close()
         {
-            if (closed) return;
-            closed = true;
+            if (IsClosed) return;
+            IsClosed = true;
             Picture.Destroy();
-            Native.Motd_Close(id);
+            End();
         }
+        protected abstract void End();
 
-        private string Next()
-        {
-            int length = Native.Motd_Next(id, heard, heard.Length);
-            if (length < 0)
-            {
-                heard = new char[-length];
-                length = Native.Motd_Next(id, heard, heard.Length);
-            }
-            return length > 0 ? new string(heard, 0, length - 1) : null;
-        }
+        protected void Say(string word, string rest) => Said?.Invoke(word, rest);
 
-        private void Hear(string message)
+        /// <summary>The page is gone. Whatever it showed gets loaded again, unless that hasn't helped before.</summary>
+        protected void SayCrashed(string rest)
         {
-            int colon = message.IndexOf(':');
-            string word = colon < 0 ? message : message.Substring(0, colon), rest = colon < 0 ? "" : message.Substring(colon + 1);
-            switch (word)
-            {
-                case "cursor":
-                case "process":
-                case "ready":
-                    return;
-                case "history":
-                    CanGoBack = rest.Length > 0 && rest[0] == '1';
-                    CanGoForward = rest.Length > 1 && rest[1] == '1';
-                    break;
-                case "extension":
-                    if (rest.StartsWith("0x")) Plugin.LogError("The ad blocker could not be loaded: " + rest);
-                    return;
-                case "picture":
-                    if (rest == "slow") Plugin.Log(name + " page: Windows hands out no pictures here, so they are fetched one by one. That is slower.");
-                    return;
-                case "lost":
-                    Plugin.LogError("The browser has ended, and is started again.");
-                    CanGoBack = CanGoForward = false;
-                    word = "again";
-                    break;
-                case "crashed":
-                    CanGoBack = CanGoForward = false;
-                    if (Time.unscaledTime - crashedAt > CrashSeconds) crashes = 0;
-                    crashedAt = Time.unscaledTime;
-                    if (++crashes > Crashes)
-                    {
-                        Plugin.LogError(name + " page keeps crashing and is left alone.");
-                        break;
-                    }
-                    Plugin.LogError(name + " page has crashed, and is loaded again.");
-                    word = "again";
-                    break;
-                case "failed":
-                    Plugin.LogError("There is no browser: " + rest);
-                    break;
-            }
-            Said?.Invoke(word, rest);
+            CanGoBack = CanGoForward = false;
+            if (Time.unscaledTime - crashedAt > CrashSeconds) crashes = 0;
+            crashedAt = Time.unscaledTime;
+            bool enough = ++crashes > Crashes;
+            Plugin.LogError(Name + (enough ? " page keeps crashing and is left alone." : " page has crashed, and is loaded again."));
+            Say(enough ? "crashed" : "again", rest);
         }
     }
 }

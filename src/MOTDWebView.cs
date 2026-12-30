@@ -45,7 +45,7 @@ namespace WebsiteMOTD
             var view = go.AddComponent<MOTDWebView>();
             view.zoom = view.shownZoom = zoom;
             view.volume = volume;
-            view.own = new WebPage("Overlay", view.width, view.height, zoom, forTheWorld: false);
+            view.own = WebPage.Open("Overlay", view.width, view.height, zoom, forTheWorld: false);
             view.own.Said += view.Hear;
             view.MakeElement(host);
             return view;

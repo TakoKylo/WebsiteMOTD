@@ -33,6 +33,8 @@
     HTMLMediaElement.prototype.play = function () { meet(this); return play.apply(this, arguments); };
     for (const event of ['loadstart', 'play', 'playing'])
         document.addEventListener(event, e => { if (e.target instanceof HTMLMediaElement) meet(e.target); }, true);
+    // Steam's browser only lets us in when the page is already there.
+    document.querySelectorAll('video,audio').forEach(meet);
     // Games and some players make their sound without such an element.
     attempt(() => {
         const destination = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'destination'), gains = new WeakMap();
@@ -217,7 +219,11 @@
         if (what === 'play') attempt(() => { v.muted = false; const p = v.play(); if (p) p.catch(() => { }); });
         else if (what === 'hold') pacing(v, 0);
         else if (what === 'go') { pacing(v, 1); if (v.paused) order('play'); }
-        else if (what === 'unmute') v.muted = false;
+        else if (what === 'unmute') {
+            v.muted = false;
+            // Not allowed to be heard, for want of a click: it has stopped instead. Better silent than not at all.
+            if (v.paused) { v.muted = true; order('go'); }
+        }
         else if (what === 'seek') v.currentTime = value;
         else if (what === 'rate') pacing(v, value);
     }
@@ -225,9 +231,11 @@
     // What a site puts in the video's place when it won't show it: gone, private, for subscribers, for grown-ups,
     // not live.
     // YouTube's first one is there but empty with a video that plays, and in one of its layouts nobody gets to see it.
-    const notices = youtube ? 'yt-playability-error-supported-renderers:not([hidden]),.ytp-error' : /(^|\.)twitch\.tv$/.test(location.hostname) ? '[data-a-target="player-overlay-content-gate"]' : '';
+    const twitch = /(^|\.)twitch\.tv$/.test(location.hostname);
+    const notices = youtube ? 'yt-playability-error-supported-renderers:not([hidden]),.ytp-error,[class*=interstitialViewModel]' : twitch ? '[data-a-target="player-overlay-content-gate"]' : '';
     function excuse() {
         if (location.hostname === 'player.kick.com') return location.pathname.endsWith('/offline') ? 'offline' : '';
+        if (hub && twitch && document.querySelector('.offline-embeds')) return 'offline';       // on the stage their player says so itself
         const says = notices && [...document.querySelectorAll(notices)].some(e => e.innerText.trim() && (e.localName.startsWith('yt-') || e.getBoundingClientRect().height > 50));
         return says ? youtube ? 'youtube' : 'twitch' : '';
     }
@@ -453,4 +461,6 @@
     };
     Object.defineProperty(window, '__motd', { value: Object.freeze(api) });
     say('page:' + location.href);
+    // On the way back a browser may take a page out again as it was, and the game has said other things since then.
+    window.addEventListener('pageshow', e => { if (e.persisted) say('page:' + location.href); });
 })();

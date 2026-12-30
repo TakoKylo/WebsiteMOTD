@@ -373,6 +373,10 @@ namespace WebsiteMOTD
         // opens in the Steam overlay instead. Toggled live via /motd webview on|off,
         // and flipped off automatically after repeated crashes.
         public bool webview_enabled = true;
+        // Pages in the game come from the browser that is part of Steam, which there is on
+        // every system, and not from WebView2, which only Windows has. Off unless the player
+        // wants it (/motd webview steam): it is new, and has only been tried on Windows.
+        public bool steam_browser = false;
         // Consecutive prior-session crashes detected while the WebView was live.
         // Reset to 0 after one clean session; drives the auto-disable escalation.
         public int webview_crash_count = 0;
@@ -438,6 +442,13 @@ namespace WebsiteMOTD
         {
             get { EnsureLoaded(); return _data.webview_enabled; }
             set { EnsureLoaded(); if (_data.webview_enabled != value) { _data.webview_enabled = value; Save(); } }
+        }
+
+        /// <summary>Steam's browser instead of Windows' own (WebViewGate).</summary>
+        public static bool SteamBrowser
+        {
+            get { EnsureLoaded(); return _data.steam_browser; }
+            set { EnsureLoaded(); if (_data.steam_browser != value) { _data.steam_browser = value; Save(); } }
         }
 
         /// <summary>Consecutive prior-session WebView crashes detected (WebViewGate).</summary>

@@ -9,7 +9,8 @@ namespace WebsiteMOTD
 {
     /// <summary>
     /// What all pages have in common: Microsoft's WebView2, which Windows brings along. Here it gets loaded and told
-    /// where to keep its things. The browser itself starts with the first page.
+    /// where to keep its things. The browser itself starts with the first page. For those who use Steam's browser
+    /// instead, <see cref="SteamBrowser"/> has the same.
     /// </summary>
     internal static class Browser
     {
@@ -43,6 +44,7 @@ namespace WebsiteMOTD
         /// <summary>Loads the plugin, the first time. False if there can be no page in the game: see <see cref="WebViewGate"/>.</summary>
         public static bool Load()
         {
+            if (WebViewGate.UsesSteam) return SteamBrowser.Load();
             if (loaded) return true;
             if (tried) return false;
             tried = true;
@@ -83,7 +85,11 @@ namespace WebsiteMOTD
         }
 
         /// <summary>After the player has switched the browser on again.</summary>
-        public static void Retry() { if (!loaded) tried = false; }
+        public static void Retry()
+        {
+            if (!loaded) tried = false;
+            SteamBrowser.Retry();
+        }
 
         /// <summary>Before the first page.</summary>
         public static void Prepare()
@@ -104,6 +110,7 @@ namespace WebsiteMOTD
         /// </summary>
         public static void Stop()
         {
+            SteamBrowser.Stop();
             if (!prepared) return;
             prepared = false;
             if (Native.Motd_Stop(1500) == 0) Plugin.Log("The browser takes its time to end.");

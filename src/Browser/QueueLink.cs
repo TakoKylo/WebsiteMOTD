@@ -8,7 +8,7 @@ namespace WebsiteMOTD
     /// <summary>
     /// What a queued address leads to. The sites that people queue from have players for embedding, and those go on
     /// the stage (stage.html): no comments beside them, no question about cookies before them, and they say what they
-    /// are doing. Everything else is shown as the page it is.
+    /// are doing. Where there is no stage each is a page of its own. Everything else is shown as the page it is.
     /// </summary>
     internal sealed class QueueLink
     {
@@ -113,11 +113,31 @@ namespace WebsiteMOTD
             switch (Kind)
             {
                 case "youtube": return "https://www.youtube.com/watch?v=" + Id + "&t=" + at + "s";
-                case "twitch-video": return "https://www.twitch.tv/videos/" + Id + "?t=" + at / 3600 + "h" + at / 60 % 60 + "m" + at % 60 + "s";
+                case "twitch-video": return "https://www.twitch.tv/videos/" + Id + "?t=" + Hours(at);
                 case "file": return Id + "#t=" + at;
                 default: return Url;
             }
         }
+
+        /// <summary>
+        /// The address of its player, for a page with nothing else on it. It starts without sound: page.js turns that
+        /// on when it is as loud as the player wants it.
+        /// </summary>
+        public string Alone(double seconds)
+        {
+            // Somebody who comes later starts a little ahead of the others, who are there by the time it plays.
+            long at = (long)(From + (seconds > 0 ? seconds + 2 : 0));
+            switch (Kind)
+            {
+                case "youtube": return "https://www.youtube.com/embed/" + Id + "?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&rel=0&playsinline=1" + (at > 0 ? "&start=" + at : "");
+                case "twitch": return TwitchPlayer + "channel=" + Id;
+                case "twitch-video": return TwitchPlayer + "video=" + Id + (at > 0 ? "&time=" + Hours(at) : "");
+                case "file": return Id + (at > 0 ? "#t=" + at : "");
+                default: return Id.Contains("muted=") ? Id.Replace("muted=false", "muted=true") : Id + "&muted=true";
+            }
+        }
+        private const string TwitchPlayer = "https://player.twitch.tv/?parent=localhost&autoplay=true&muted=true&";
+        private static string Hours(long seconds) => seconds / 3600 + "h" + seconds / 60 % 60 + "m" + seconds % 60 + "s";
 
         private void Stage(string kind, string id)
         {

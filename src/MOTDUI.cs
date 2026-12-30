@@ -291,6 +291,19 @@ namespace WebsiteMOTD
                 : char.ToUpperInvariant(why[0]) + why.Substring(1).TrimEnd('.') + ".\n\nYou can still queue videos and vote, and watch them in the Steam browser.", Theme.TextPrimary);
             sub.style.unityTextAlign = TextAnchor.MiddleCenter;
             box.Add(sub);
+            if (!WebViewGate.CouldUseSteam) return;
+
+            Label steam = Theme.MakeText("Steam's own browser can also show pages and videos in here, on any system. "
+                + "That is new, and has only been tried on Windows so far.", Theme.TextPrimary);
+            steam.style.unityTextAlign = TextAnchor.MiddleCenter;
+            steam.style.marginTop = Theme.PAD;
+            steam.style.marginBottom = Theme.GAP;
+            box.Add(steam);
+            box.Add(Theme.MakeFooterButton("Try it", () =>
+            {
+                WebViewGate.SwitchOn(steam: true);
+                ShowQueue();
+            }, primary: true));
         }
 
         public static void Hide()

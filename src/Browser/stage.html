@@ -1,0 +1,215 @@
+<!doctype html>
+<!-- The page on the screens in the world while the queue has something to show. It has the sites' own players for
+     embedding in it: they are there in a second, need no consent page and say what they are doing. page.js keeps
+     the time. The game calls stage.play(), and hears back through Unity.call(). -->
+<html lang="en"><head><meta charset="utf-8"><title>Screen</title>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #player, #player > * { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; background: #000; }
+    #player.off { visibility: hidden; }
+    #card { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.2vh; padding: 0 12vw;
+        background: #000; color: #fff; font-family: "Segoe UI", sans-serif; text-align: center; transition: opacity .5s; pointer-events: none; }
+    #card.off { opacity: 0; }
+    #card[hidden] { display: none; }
+    #card b { font-size: 5.4vh; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+    #card span { font-size: 3vh; color: #9aa4ad; }
+</style></head><body>
+<div id="player"></div>
+<div id="card" class="off"><b></b><span></span></div>
+<script>
+(function () {
+    'use strict';
+    const player = document.getElementById('player'), card = document.getElementById('card');
+    const say = text => window.Unity.call(text);
+    const motd = window.__motd;
+    let now = null;             // what is on
+    let tube = null;            // YouTube's player. It stays, and changes videos much faster than a new one comes up
+
+    // A player that never gets anywhere: a stream that is off, a site that is down.
+    const Silence = 25000;
+    // Somebody who comes later starts loading a little ahead of the others, who are there by the time it plays.
+    const Ahead = 2;
+    let silent = 0;
+
+    function refuse(item, why) {
+        if (!now || now.item !== item) return;
+        clearTimeout(silent);
+        say('refused:' + item + ':' + why);
+    }
+
+    function write(title, text) {
+        card.querySelector('b').textContent = title || '';
+        card.querySelector('span').textContent = text || '';
+        card.classList.remove('off');
+        card.hidden = false;
+    }
+
+    function script(url) {
+        return new Promise((done, failed) => {
+            const s = document.createElement('script');
+            s.src = url;
+            s.onload = done;
+            s.onerror = () => { s.remove(); failed(); };
+            document.head.append(s);
+        });
+    }
+
+    function clear(keepTube) {
+        if (tube && !keepTube) { try { tube.destroy(); } catch (_) { } tube = null; }
+        for (const e of [...player.children]) if (!(keepTube && tube && e === tube.getIframe())) e.remove();
+    }
+
+    // ---- YouTube ----
+    let tubeReady = null;
+    function tubeApi() {
+        if (!tubeReady) {
+            tubeReady = new Promise((done, failed) => {
+                window.onYouTubeIframeAPIReady = done;
+                script('https://www.youtube.com/iframe_api').catch(failed);
+            });
+            tubeReady.catch(() => { tubeReady = null; });
+        }
+        return tubeReady;
+    }
+    const youtube = {
+        look() {
+            if (!tube || !tube.getPlayerState || !now || !now.fresh) return null;
+            const data = tube.getVideoData() || {}, state = tube.getPlayerState(), inside = motd.anyVideo.look();
+            if (data.video_id !== now.id) return null;
+            const live = !!data.isLive;
+            return { rate: inside ? inside.rate : 1, muted: tube.isMuted(), time: tube.getCurrentTime() || 0, length: live ? 0 : tube.getDuration() || 0, live, paused: state === 2, holds: state === 2, over: now.over, plays: state === 1 && !(inside && inside.ad),
+                ad: !!(inside && inside.ad), title: data.title || '' };
+        },
+        order(what, value) {
+            if (!tube || !tube.playVideo) return;
+            if (what === 'go') { tube.unMute(); tube.playVideo(); }
+            else if (what === 'unmute') tube.unMute();
+            else if (what === 'hold') tube.pauseVideo();
+            else if (what === 'seek') tube.seekTo(value, true);
+            else if (what === 'rate') tube.setPlaybackRate(value);
+        },
+    };
+    async function playYouTube(item, id, from) {
+        try { await tubeApi(); } catch (_) { refuse(item, 'unreachable'); return; }
+        if (!now || now.item !== item) return;
+        if (tube && tube.loadVideoById) { tube.loadVideoById({ videoId: id, startSeconds: from }); return; }
+        const at = document.createElement('div');
+        clear();
+        player.append(at);
+        tube = new YT.Player(at, {
+            width: '100%', height: '100%', videoId: id,
+            playerVars: { autoplay: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, rel: 0, playsinline: 1, origin: location.origin, start: Math.floor(from) },
+            events: {
+                onReady: e => {
+                    e.target.unMute();
+                    e.target.setVolume(100);
+                    if (!now || now.kind !== 'youtube') return;
+                    if (now.item === item) now.fresh = true;
+                    else e.target.loadVideoById({ videoId: now.id, startSeconds: now.from });       // the queue has gone on meanwhile
+                },
+                onApiChange: e => e.target.unloadModule('captions'),        // it puts them up by itself when it finds the sound low
+                onStateChange: e => {
+                    if (!now || now.kind !== 'youtube') return;
+                    if (e.data === -1 || e.data === 3) now.fresh = true;        // no longer at the video before
+                    if (e.data === 0 && now.fresh) now.over = true;
+                },
+                // 100: gone or private; 101, 150: its owner only lets it play on YouTube itself, or not in this country; 153: we didn't say who we are
+                onError: e => { if (now && now.kind === 'youtube') refuse(now.item, 'youtube-' + e.data); },
+            },
+        });
+    }
+
+    // ---- Twitch ----
+    // Nothing of theirs starts while anything lies over it, seen or not. So no card.
+    const twitch = /^https:\/\/([\w-]+\.)*twitch\.tv\//;
+    async function playTwitch(item, what, from) {
+        try { if (!window.Twitch) await script('https://player.twitch.tv/js/embed/v1.js'); } catch (_) { refuse(item, 'unreachable'); return; }
+        if (!now || now.item !== item) return;
+        const at = document.createElement('div');
+        at.id = 'twitch-' + item;
+        clear();
+        card.hidden = true;
+        player.append(at);
+        const p = new Twitch.Player(at.id, Object.assign({ width: '100%', height: '100%', autoplay: true, muted: false, controls: false, parent: [location.hostname] }, what,
+            what.video && from > 0 ? { time: Math.floor(from / 3600) + 'h' + Math.floor(from / 60) % 60 + 'm' + Math.floor(from % 60) + 's' } : {}));
+        let live = false, gone = 0;
+        const mine = work => () => { if (now && now.item === item) work(); };
+        p.addEventListener(Twitch.Player.ONLINE, mine(() => { clearTimeout(gone); }));
+        p.addEventListener(Twitch.Player.PLAYING, mine(() => { live = true; clearTimeout(gone); }));
+        p.addEventListener(Twitch.Player.ENDED, mine(() => { now.over = true; }));
+        p.addEventListener(Twitch.Player.OFFLINE, mine(() => {
+            clearTimeout(gone);
+            // It also says so for a moment when a stream is only interrupted.
+            gone = setTimeout(mine(() => { if (live) now.over = true; else refuse(item, 'offline'); }), live ? 20000 : 5000);
+        }));
+        now.player = {
+            look() { const v = motd.anyVideo.look(); return v && Object.assign(v, { live: !what.video, over: now.over || (!!what.video && v.over) }); },
+            order(what, value) { if (what === 'seek') p.seek(value); else motd.anyVideo.order(what, value); },
+        };
+        begin();
+    }
+
+    // ---- everything else ----
+    function playFrame(url) {
+        card.hidden = twitch.test(url);
+        const f = document.createElement('iframe');
+        f.allow = 'autoplay; encrypted-media; fullscreen';
+        f.src = url;
+        clear();
+        player.append(f);
+    }
+    function playFile(item, url, from) {
+        const v = document.createElement('video');
+        v.autoplay = v.playsInline = true;
+        v.style.objectFit = 'contain';
+        v.src = url + (from > 0 && !url.includes('#') ? '#t=' + from : '');
+        v.addEventListener('error', () => refuse(item, 'file-' + (v.error ? v.error.code : 0)));
+        clear();
+        player.append(v);
+    }
+
+    function begin() {
+        const it = now;
+        motd.begin({
+            item: it.item, base: it.base, at: it.at, hold: it.hold, loose: it.loose, live: it.live, player: it.player || motd.anyVideo,
+            onReady: () => clearTimeout(silent),
+            onBegan: () => card.classList.add('off'),
+            onOver: () => player.classList.add('off'),
+        });
+    }
+
+    window.stage = {
+        // item: its number in the queue. kind and id: what to play. base: where in the video it begins, at: how far on
+        // the others are, both in seconds. hold: wait for the server's clock. live: a stream. title, by: for the card
+        // before it begins.
+        play(it) {
+            now = Object.assign({ base: 0, at: 0, hold: false, loose: false, live: false, title: '', by: '' }, it, { over: false, fresh: false, player: null });
+            now.from = now.base + (now.at > 0 ? now.at + Ahead : 0);
+            motd.end();
+            motd.set({ own: now.kind === 'youtube' });
+            player.classList.remove('off');
+            write(now.title, now.by);
+            clearTimeout(silent);
+            silent = setTimeout(() => refuse(it.item, 'silent'), Silence);
+            if (now.kind === 'youtube') { now.player = youtube; begin(); playYouTube(it.item, now.id, now.from); }
+            else if (now.kind === 'twitch') playTwitch(it.item, { channel: now.id }, 0);
+            else if (now.kind === 'twitch-video') playTwitch(it.item, { video: now.id }, now.from);
+            else if (now.kind === 'file') { playFile(it.item, now.id, now.from); begin(); }
+            else { playFrame(now.id); begin(); }
+        },
+        // The title has come in.
+        title(item, title) { if (now && now.item === item) card.querySelector('b').textContent = title; },
+        stop() {
+            now = null;
+            clearTimeout(silent);
+            motd.end();
+            clear();
+            player.classList.add('off');
+            card.classList.add('off');
+        },
+    };
+    motd.set({ stays: true });
+    say('stage:');
+})();
+</script></body></html>

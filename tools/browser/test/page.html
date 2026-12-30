@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Bench</title>
+<style>html,body{margin:0;background:#123;color:#fff;font:20px sans-serif;overflow-x:hidden}
+#code{position:fixed;left:0;top:0;z-index:9}#moving{position:absolute;left:0;top:0;width:100%;height:100vh}
+#field{position:absolute;left:100px;top:180px;width:400px;height:40px;font-size:24px}
+#button{position:absolute;left:100px;top:280px;width:400px;height:40px;cursor:pointer}
+#slider{position:absolute;left:100px;top:390px;width:400px;height:20px;margin:0}
+#link{position:absolute;left:100px;top:450px;color:#8cf}#far{height:4000px}
+video{position:absolute;right:0;top:100px;width:60%}</style></head><body>
+<canvas id="moving"></canvas><canvas id="code" width="448" height="8"></canvas>
+<input id="field"><button id="button">press</button><input id="slider" type="range" min="0" max="100" value="0"><a id="link" href="https://bench.example/other">a link to drag</a>
+<div id="far"></div>
+<script>
+const say=m=>window.Unity&&Unity.call(m);
+const code=document.getElementById('code').getContext('2d',{alpha:false});
+const canvas=document.getElementById('moving'),g=canvas.getContext('2d');
+let n=0,presses=0,keys=[];
+const mp4=new URLSearchParams(location.search).get('video');
+if(mp4){const v=document.createElement('video');v.src=mp4;v.loop=true;v.muted=true;v.autoplay=true;document.body.append(v)}
+function draw(){
+  requestAnimationFrame(draw);
+  n=(n+1)&65535;
+  const t=Date.now()%4294967296,b=[t&255,(t>>>8)&255,(t>>>16)&255,(t>>>24)&255,n&255,n>>>8];
+  b.push((b.reduce((a,c)=>a+c,0)&255)^0xA5);
+  code.fillStyle='#000';code.fillRect(0,0,448,8);code.fillStyle='#fff';
+  for(let i=0;i<56;i++)if(b[i>>3]>>(i&7)&1)code.fillRect(i*8,0,8,8);
+  if(canvas.width!==innerWidth||canvas.height!==innerHeight){canvas.width=innerWidth;canvas.height=innerHeight}
+  g.fillStyle='#123';g.fillRect(0,0,canvas.width,canvas.height);
+  for(let i=0;i<40;i++){g.fillStyle=`hsl(${i*9+n},70%,50%)`;g.beginPath();g.arc(canvas.width/2+Math.cos(n/60+i)*canvas.width*.4,canvas.height/2+Math.sin(n/47+i*2)*canvas.height*.4,30,0,7);g.fill()}
+}
+if(!new URLSearchParams(location.search).has('still'))draw();
+const field=document.getElementById('field');
+button.onclick=()=>presses++;
+addEventListener('keydown',e=>keys.push(e.key+(e.isTrusted?'':'!')+'/'+e.code));
+function report(){say('report '+JSON.stringify({text:field.value,presses,scroll:Math.round(scrollY),slider:slider.value,focus:document.hasFocus(),visible:document.visibilityState,keys:keys.join(' '),dpr:devicePixelRatio,size:innerWidth+'x'+innerHeight}))}
+say('page is up');
+</script></body></html>

@@ -26,13 +26,10 @@ namespace WebsiteMOTD
         private static bool _isVisible;
         private static string _url;
         private static string _homeUrl;
+        private static bool _hasPage = true;         // false in the queue's window without a browser
 
         // ── WebView (sole rendering engine) ──
         private static MOTDWebView _webView;
-        private static VisualElement _webViewElement;
-        private static bool _useWebView;
-        private static int _lastWebViewWidth;
-        private static int _lastWebViewHeight;
 
         // ── Queue panel ──
         private static Button _queueTab;                   // thin clickable tab (always visible)
@@ -54,6 +51,7 @@ namespace WebsiteMOTD
         private static float _globalVolume = 0.5f;
         private static bool _isMuted;
         private static bool _screensDisabled;
+        private static bool _cinemaScreensEnabled = true;
         // Persistent opt-out: set by "Deny & opt out" on the join dialog, cleared by
         // opening a site. While true the client gets no auto-overlay on join and no
         // in-world screens/theatre/queue content. Mirrors ClientConfig.OptedOut.
@@ -72,8 +70,6 @@ namespace WebsiteMOTD
         private static float _zoomLevel = 1.0f;
         private static bool _isMinimized;
         private static VisualElement _miniBar;
-        // In-rink video screen capture tuning (smoothness ↔ sharpness/CPU).
-        private static int   _screenCaptureFps = 60;
         private static float _screenResolutionScale = 1.0f;
 
         // ── Settings persistence (delegated to ClientConfig) ──
@@ -88,23 +84,13 @@ namespace WebsiteMOTD
         // haven't touched it and it's safe to overwrite with new navigation events.
         // (Focus-controller checks were unreliable: UI Toolkit panel focus can stick
         // to the URL field's inner text-input even after the user clicked back into
-        // the WebView, which caused legitimate onLoaded/onStarted updates to be
-        // silently swallowed.)
+        // the WebView, which caused legitimate updates to be silently swallowed.)
         private static string _lastUrlFieldValue;
 
         // Action maps disabled by BlockGameplayInput. Restored by UnblockGameplayInput
         // so the game's input setup goes back to whatever it was before we touched it.
         // null when we're not currently blocking (overlay closed).
         private static List<InputActionMap> _disabledActionMaps;
-
-        // Non-zero when the overlay is currently displaying a specific queue item
-        // (the URL was loaded via the queue path, not a user navigation). Injected
-        // into the page as window.__motdItemId so the videoEnded JS hook can include
-        // it in the message — the server then validates _current.Id == reportedId
-        // and drops stale events. Cleared on any user-initiated navigation so a
-        // random video the player happens to be browsing can't accidentally advance
-        // the queue when it ends.
-        private static long _overlayQueueItemId;
 
         // ── ESC-to-close poller ──
         // UI Toolkit KeyDownEvents only fire when an inner element has focus, and the
@@ -189,16 +175,12 @@ namespace WebsiteMOTD
             // AND a gate-disabled WebView on Windows (crash safe-mode, missing
             // WebView2 runtime, or the user turned it off). In every case there's no
             // inline renderer, so hand the page to the Steam overlay.
-            if (!MOTDWebView.IsSupportedPlatform() || !WebViewGate.Allowed)
+            if (!WebViewGate.Allowed)
             {
-                string why = !MOTDWebView.IsSupportedPlatform()
-                    ? "native WebView unavailable on this platform"
-                    : WebViewGate.DisabledReason;
-                Plugin.Log("Opening MOTD in Steam overlay (" + why + "): " + url);
+                Plugin.Log("Opening MOTD in Steam overlay (" + WebViewGate.DisabledReason + "): " + url);
                 // Tell the player why the in-game browser didn't open + how to fix it
-                // (nothing actionable on unsupported platforms, so skip there).
-                if (MOTDWebView.IsSupportedPlatform())
-                    WebViewGate.NotifyDisabledOnce();
+                // (nothing actionable on unsupported platforms, so it says nothing there).
+                WebViewGate.NotifyDisabledOnce();
                 TryOpenSteamBrowser(url);
                 // Nothing is shown in-game, so give back what the confirm dialog took: its
                 // Open button gets here with the ESC poller running and the player's
@@ -207,16 +189,55 @@ namespace WebsiteMOTD
                 return;
             }
 
-            _url = url;
-            _homeUrl = url;
+            if (!OpenWindow(url)) return;
 
+            if (InitWebViewIfNeeded())
+            {
+                NavigateTo(url);
+                RefreshQueuePanel();    // which has a button for the browser
+            }
+            else
+            {
+                // The browser's DLL is missing on a platform that should support it (broken
+                // install). Show a notice in the browser area and hand the page to the
+                // Steam / system browser. The overlay still opens so the queue panel and
+                // controls remain usable.
+                ShowNoBrowser();
+                TryOpenSteamBrowser(url);
+            }
+        }
+
+        /// <summary>
+        /// Brings up the queue. It is in the browser's window. Those who have no browser in the
+        /// game get that window without one: they can queue, vote, and watch along elsewhere.
+        /// </summary>
+        public static void ShowQueue()
+        {
+            var nm = Unity.Netcode.NetworkManager.Singleton;
+            if (Plugin.IsHeadless() || WebViewGate.Allowed || !Plugin.IsQueueEnabled || nm == null || !nm.IsConnectedClient)
+            {
+                Show(Plugin.MOTD_URL);
+                return;
+            }
+            _queueExpanded = true;      // it is all there is in this window
+            if (OpenWindow(Plugin.MOTD_URL ?? "", withPage: false)) ShowNoBrowser();
+        }
+
+        /// <summary>The window with its bars and the queue. What goes in its middle is up to the caller.</summary>
+        /// <param name="withPage">Whether it is there to show the server's page, which has its rules.</param>
+        private static bool OpenWindow(string url, bool withPage = true)
+        {
             var root = PuckCompat.RootVisualElement;
             if (root == null)
             {
                 Plugin.LogError("MOTDUI: RootVisualElement is null, cannot show.");
                 ReleaseInput();
-                return;
+                return false;
             }
+
+            _url = url;
+            _homeUrl = url;
+            _hasPage = withPage;
 
             DestroyMiniBar();
             _isMinimized = false;
@@ -225,8 +246,7 @@ namespace WebsiteMOTD
             _confirmOverlay?.RemoveFromHierarchy();
             _confirmOverlay = null;
 
-            // If we already had a WebView, clean it up so InitWebViewIfNeeded() will
-            // re-create _webViewElement and insert it into the new overlay hierarchy.
+            // It belongs to the window that has just been closed.
             if (_webView != null) CleanupWebView();
 
             LoadSettings();
@@ -239,31 +259,15 @@ namespace WebsiteMOTD
             _isVisible = true;
             TakeInput();
 
-            Plugin.Log("MOTD overlay shown for URL: " + url);
-
-            if (InitWebViewIfNeeded())
-            {
-                _useWebView = true;
-                EnsureWebViewVisible();
-                NavigateTo(url);
-            }
-            else
-            {
-                // WebView.dll is missing on a platform that should support it (broken
-                // install). We have no inline renderer anymore, so show a notice in the
-                // browser area and hand the page to the Steam / system browser. The
-                // overlay still opens so the queue panel and controls remain usable.
-                ShowWebViewUnavailable();
-                TryOpenSteamBrowser(url);
-            }
+            Plugin.Log("MOTD overlay shown" + (withPage ? " for URL: " + url : " without a browser (" + WebViewGate.DisabledReason + ")."));
+            return true;
         }
 
         /// <summary>
-        /// Fill the browser area with a "native WebView unavailable" notice. Shown when
-        /// WebView.dll can't be loaded on a supported platform — the page itself is
-        /// opened in the Steam/system browser by the caller.
+        /// Fill the browser area with a notice that there is no browser. The page itself is
+        /// opened in the Steam/system browser by the caller, if there is one to open.
         /// </summary>
-        private static void ShowWebViewUnavailable()
+        private static void ShowNoBrowser()
         {
             if (_browserHost == null) return;
             _browserHost.Clear();
@@ -276,13 +280,15 @@ namespace WebsiteMOTD
             box.style.paddingRight = 40f;
             _browserHost.Add(box);
 
-            Label heading = Theme.MakeTitle("Browser engine unavailable");
+            Label heading = Theme.MakeTitle("No browser in the game");
             heading.style.unityTextAlign = TextAnchor.MiddleCenter;
             heading.style.marginBottom = Theme.GAP;
             box.Add(heading);
 
-            Label sub = Theme.MakeText("WebView.dll could not be loaded, so the page has been opened "
-                + "in the Steam overlay browser instead. Use the buttons below if it didn't open.", Theme.TextPrimary);
+            string why = WebViewGate.DisabledReason;
+            Label sub = Theme.MakeText(why == null
+                ? "The in-game browser could not be started. The buttons below open the page in another one."
+                : char.ToUpperInvariant(why[0]) + why.Substring(1).TrimEnd('.') + ".\n\nYou can still queue videos and vote, and watch them in the Steam browser.", Theme.TextPrimary);
             sub.style.unityTextAlign = TextAnchor.MiddleCenter;
             box.Add(sub);
         }
@@ -321,8 +327,8 @@ namespace WebsiteMOTD
                 _settingsPanel = null;
                 _settingsOpen = false;
                 _isMinimized = false;
-                CleanupWebView();
                 _isVisible = false;
+                CleanupWebView();
             }
 
             if (_queueEventSubscribed)
@@ -623,7 +629,7 @@ namespace WebsiteMOTD
             if (_confirmOverlay != null) CloseConfirmDialog();
             else if (_isVisible && _isMinimized) ToggleMinimize();
             else if (_isVisible) Hide();
-            else Show(Plugin.MOTD_URL);
+            else ShowQueue();
         }
 
         /// <summary>Take the confirm dialog off the screen. No setting is touched.</summary>
@@ -654,8 +660,8 @@ namespace WebsiteMOTD
         /// <summary>
         /// Spawn the Ctrl+F2-toggle poller. Called from Plugin setup on non-dedicated
         /// clients. Safe on Linux: the poller only reads the keyboard device and
-        /// calls <see cref="Show"/>, which itself falls back to the Steam overlay
-        /// when the native WebView isn't available on the platform.
+        /// calls <see cref="ShowQueue"/>, which does without the native WebView
+        /// when it isn't available on the platform.
         ///
         /// The view that has the game darken the rink behind the overlay lives on the
         /// same object, so it comes and goes with the plugin too.
@@ -698,25 +704,11 @@ namespace WebsiteMOTD
 
         /// <summary>
         /// Navigate the in-overlay browser to a new URL.
-        /// Called by links, the Go button, and the Back button.
-        ///
-        /// <paramref name="queueItemId"/> is non-zero ONLY when the caller is the
-        /// queue-load path (see <see cref="Plugin.LoadCurrentOnWorldScreens"/>) —
-        /// it gets injected into the page so videoEnded events can be bound to a
-        /// specific item id, preventing stale "ended" messages from advancing the
-        /// queue and stopping random browsing from triggering an advance.
+        /// Called by the address bar, the Home button and the Browse row.
         /// </summary>
-        public static void NavigateTo(string url, bool addToHistory = true, long queueItemId = 0, int startOffsetSec = 0)
+        public static void NavigateTo(string url)
         {
             if (string.IsNullOrWhiteSpace(url)) return;
-
-            // Any user-driven navigation breaks the queue-item binding: the page
-            // they're going to is NOT the queue's current item (or if it happens
-            // to be, the queue-load path will set this again on its own).
-            _overlayQueueItemId = queueItemId;
-
-            // A minimised browser stays that way. Only the shared queue navigates it then,
-            // and coming up by itself would take the controls away in the middle of play.
 
             url = url.Trim();
             if (!url.StartsWith("http://") && !url.StartsWith("https://"))
@@ -729,17 +721,11 @@ namespace WebsiteMOTD
                 _lastUrlFieldValue = url;
             }
 
-            UpdateBackButton();
-            UpdateForwardButton();
-
-            // WebView is the only renderer — let the real browser engine handle it.
-            // (addToHistory is vestigial: WebView keeps its own back/forward history.)
-            if (_useWebView && _webView != null)
+            if (_webView != null)
             {
-                EnsureWebViewVisible();
-                string embedUrl = ConvertToEmbedUrl(url, startOffsetSec);
-                _webView.LoadURL(embedUrl);
-                Plugin.Log("WebView navigating to (t=" + startOffsetSec + "s): " + embedUrl);
+                Plugin.Log("Browser goes to: " + url);
+                StopWatching();
+                _webView.Go(url);
                 return;
             }
 
@@ -747,62 +733,13 @@ namespace WebsiteMOTD
             TryOpenSteamBrowser(url);
         }
 
-        private static bool IsDirectVideoUrl(string url)
-        {
-            string lower = url.Split('?')[0].ToLowerInvariant();
-            return lower.EndsWith(".mp4") || lower.EndsWith(".webm") || lower.EndsWith(".ogv")
-                || lower.EndsWith(".mov") || lower.EndsWith(".avi")  || lower.EndsWith(".mkv");
-        }
-
-
         private static void GoBack()
         {
-            // Back/forward is a user-driven navigation — break the queue-item
-            // binding so the destination page isn't treated as the queue's
-            // active item just because it happens to share a URL with one.
-            _overlayQueueItemId = 0;
-            if (_useWebView && _webView != null)
-            {
-                _webView.EvaluateJS("window.__motdItemId=0;");
-                _webView.GoBack();
-                UpdateBackForwardButtons();
-            }
+            if (IsWatching) StopWatching();
+            else _webView?.Back();
         }
 
-        private static void GoForward()
-        {
-            // See GoBack — same reasoning for clearing the queue-item binding.
-            _overlayQueueItemId = 0;
-            if (_useWebView && _webView != null)
-            {
-                _webView.EvaluateJS("window.__motdItemId=0;");
-                _webView.GoForward();
-                UpdateBackForwardButtons();
-            }
-        }
-
-        /// <summary>
-        /// Whether the overlay should auto-navigate when the world-screen URL changes.
-        /// True when the user hasn't browsed away from the queue's current page.
-        ///
-        /// The reliable signal is <see cref="_overlayQueueItemId"/>: it's set when the
-        /// queue-load path navigates the overlay (see Plugin.LoadCurrentOnWorldScreens)
-        /// and cleared the moment the user does anything browsing-like — typing a URL,
-        /// clicking a link (NavigateTo with queueItemId=0), GoBack/GoForward, or a
-        /// WebView SPA navigation (navTo:). URL string comparison alone is unreliable
-        /// because WebView's onLoaded rewrites <c>_url</c> to a post-redirect/canonical
-        /// form that drifts from the raw <c>previousWorldUrl</c> the caller has.
-        /// </summary>
-        public static bool ShouldFollowWorldScreen(string previousWorldUrl)
-        {
-            // Bound to a queue item and untouched since — definitely follow.
-            if (_overlayQueueItemId != 0) return true;
-            // Not yet navigated, or sitting on the home/MOTD page — safe to follow.
-            if (string.IsNullOrEmpty(_url)) return true;
-            if (_url == _homeUrl) return true;
-            if (_url == Plugin.MOTD_URL) return true;
-            return false;
-        }
+        private static void GoForward() => _webView?.Forward();
 
         /// <summary>
         /// Update the URL bar from a WebView event, but skip if the user has edited
@@ -812,7 +749,7 @@ namespace WebsiteMOTD
         /// </summary>
         private static void SetUrlFieldIfNotEditing(string url)
         {
-            if (_urlField == null || !_useWebView) return;
+            if (_urlField == null) return;
             // If the user has typed something different from what we last set, they're
             // editing — don't clobber. Otherwise (matches our last write, or first
             // update), it's safe to overwrite.
@@ -822,41 +759,18 @@ namespace WebsiteMOTD
             _lastUrlFieldValue = url;
         }
 
-        private static void UpdateBackButton()
+        /// <summary>The page is somewhere else now, or it is another one that is shown.</summary>
+        private static void RefreshNavigation()
         {
-            if (_backBtn != null)
+            if (_webView == null) return;
+            string address = IsWatching && Plugin.Current != null ? Plugin.Current.Url : _webView.Address;
+            if (!string.IsNullOrEmpty(address))
             {
-                bool canBack = _useWebView && _webView != null && _webView.CanGoBack;
-                Theme.SetOn(_backBtn, canBack);
+                _url = address;
+                SetUrlFieldIfNotEditing(address);
             }
-        }
-
-        private static void UpdateForwardButton()
-        {
-            if (_fwdBtn != null)
-            {
-                bool canFwd = _useWebView && _webView != null && _webView.CanGoForward;
-                Theme.SetOn(_fwdBtn, canFwd);
-            }
-        }
-
-        // Called after WebView GoBack/GoForward — schedules a re-check after the
-        // WebView has had a moment to update its own CanGoBack/CanGoForward state.
-        private static void UpdateBackForwardButtons()
-        {
-            // Immediate update (may still read old state)
-            UpdateBackButton();
-            UpdateForwardButton();
-            // Delayed re-check after WebView processes the navigation
-            if (_webView != null)
-                _webView.StartCoroutine(DelayedNavButtonUpdate());
-        }
-
-        private static System.Collections.IEnumerator DelayedNavButtonUpdate()
-        {
-            yield return new WaitForSeconds(0.4f);
-            UpdateBackButton();
-            UpdateForwardButton();
+            if (_backBtn != null) Theme.SetOn(_backBtn, IsWatching || _webView.CanGoBack);
+            if (_fwdBtn != null) Theme.SetOn(_fwdBtn, !IsWatching && _webView.CanGoForward);
         }
 
         // ─── WebView ───────────────────────────────────────────────
@@ -864,585 +778,89 @@ namespace WebsiteMOTD
         private static bool InitWebViewIfNeeded()
         {
             if (_webView != null) return true;
-            if (!MOTDWebView.PreloadNativeDLL()) return false;
-
-            // Create the VisualElement that will display the webview texture
-            _webViewElement = new VisualElement();
-            _webViewElement.name = "WebViewDisplay";
-            _webViewElement.style.flexGrow = 1f;
-            _webViewElement.style.display = DisplayStyle.None;
-            // Texture is sized to match the element's aspect ratio (see GeometryChangedEvent
-            // below), so a plain 100%/100% fill leaves no dead space and no stretch/squish.
-            _webViewElement.style.backgroundSize = new BackgroundSize(new Length(100f, LengthUnit.Percent), new Length(100f, LengthUnit.Percent));
-            // Flip Y: WebView2 bitmap is top-down, Unity texture row 0 is bottom
-            _webViewElement.style.scale = new StyleScale(new Scale(new Vector3(1f, -1f, 1f)));
-
-            // Mount the webview element inside the browser host (between the queue
-            // panel and the settings panel).
-            if (_browserHost != null)
+            if (_browserHost == null) return false;
+            _webView = MOTDWebView.Create(_browserHost, _zoomLevel, EffectiveVolume);
+            if (_webView == null) return false;
+            _webView.Changed += RefreshNavigation;
+            _webView.Failed += () =>
             {
-                _browserHost.Clear();
-                _browserHost.Add(_webViewElement);
-            }
-
-            // Initial viewport — replaced by the GeometryChangedEvent below as soon as
-            // the element is laid out, so the texture aspect matches the card.
-            int wvWidth = 1920;
-            int wvHeight = 1080;
-            _lastWebViewWidth = wvWidth;
-            _lastWebViewHeight = wvHeight;
-            Plugin.Log("WebView initial viewport: " + wvWidth + "x" + wvHeight);
-
-            // Resize the WebView texture whenever the display element's layout changes,
-            // so the browser viewport always matches the card aspect ratio AND the
-            // texture matches the element's actual on-screen pixel size. The old code
-            // pinned the texture to 1080p reference and let UI Toolkit upscale it,
-            // which looked fuzzy on 1440p / 4K displays and downscale-fuzzy on small
-            // windowed panels. Reading the panel's scaledPixelsPerPoint converts the
-            // panel-space rect into real screen pixels, giving (close to) 1:1 sampling.
-            // Clamped to [720p, 2160p] so we don't waste GPU on extreme outliers.
-            _webViewElement.RegisterCallback<GeometryChangedEvent>(evt =>
-            {
-                if (_webView == null) return;
-                float w = evt.newRect.width;
-                float h = evt.newRect.height;
-                if (w <= 1f || h <= 1f) return;
-
-                float ppp = 1f;
-                if (_webViewElement.panel != null)
-                {
-                    float p = _webViewElement.panel.scaledPixelsPerPoint;
-                    if (p > 0.01f) ppp = p;
-                }
-
-                int targetH = Mathf.Clamp(Mathf.RoundToInt(h * ppp), 720, 2160);
-                int targetW = Mathf.Clamp(Mathf.RoundToInt(w * ppp), 1280, 3840);
-
-                if (Mathf.Abs(targetW - _lastWebViewWidth) < 16 && Mathf.Abs(targetH - _lastWebViewHeight) < 16)
-                    return;
-                _lastWebViewWidth = targetW;
-                _lastWebViewHeight = targetH;
-                _webView.SetSize(targetW, targetH);
-            });
-
-            _webView = MOTDWebView.Create(
-                _webViewElement,
-                wvWidth, wvHeight,
-                onLoaded: url =>
-                {
-                    // Hook is already installed via AddScriptOnLoad below — this is a
-                    // no-op fast path for clarity. EvaluateJS at OnLoaded still pushes
-                    // the up-to-date volume value into __motdVol after every navigation.
-
-                    Plugin.Log("WebView loaded: " + url);
-                    _url = url;
-                    SetUrlFieldIfNotEditing(url);
-                    InjectAdBlockJS();
-                    ApplyWebViewVolume();
-                    // Bind the page to its queue item id (if any) BEFORE the media
-                    // hook installs — the hook reads window.__motdItemId when it
-                    // fires "ended". 0 means "not a queue item, ignore endings."
-                    _webView?.EvaluateJS("window.__motdItemId=" + _overlayQueueItemId + ";");
-                    InjectMediaHelperJS();
-                    ApplyWebViewZoom();
-                    UpdateBackForwardButtons();
-                },
-                onStarted: url =>
-                {
-                    Plugin.Log("WebView started: " + url);
-                    _url = url;
-                    SetUrlFieldIfNotEditing(url);
-                    UpdateBackForwardButtons();
-                },
-                onError: err =>
-                {
-                    Plugin.LogError("WebView error: " + err);
-                },
-                onJS: msg =>
-                {
-                    if (msg.StartsWith("videoEnded:"))
-                    {
-                        if (long.TryParse(msg.Substring(11), out long endedId))
-                            Plugin.VideoEnded(endedId);
-                    }
-                    else if (msg.StartsWith("navTo:"))
-                    {
-                        // SPA navigation reported from the in-page nav-tracker hook —
-                        // see NavTrackerJS. The native plugin only fires onLoaded for
-                        // full document loads, so without this the URL bar stayed
-                        // stale while clicking around YouTube etc.
-                        string newUrl = msg.Substring(6);
-                        if (!string.IsNullOrEmpty(newUrl))
-                        {
-                            _url = newUrl;
-                            // SPA navigation breaks the queue-item binding — the
-                            // player just clicked away from whatever queue item
-                            // they were on. Re-bind window.__motdItemId to 0 so
-                            // an "ended" event on this new page can't be mistaken
-                            // for the queue item ending.
-                            _overlayQueueItemId = 0;
-                            _webView?.EvaluateJS("window.__motdItemId=0;");
-                            SetUrlFieldIfNotEditing(newUrl);
-                            UpdateBackForwardButtons();
-                        }
-                    }
-                }
-            );
-
-            // Install the volume hook BEFORE any page script can run. WebView2 honors
-            // this for every future navigation, so we no longer race against the page's
-            // own player setup — the engine default 1.0 never reaches the speakers.
-            _webView?.AddScriptOnLoad(PersistentVolumeHookJS);
-            // SPA URL tracker — see NavTrackerJS. Catches history.pushState etc. that
-            // the native NavigationStarting/Completed events miss.
-            _webView?.AddScriptOnLoad(NavTrackerJS);
-
-            // Try to load any bundled extension (uBlock Origin) into the shared
-            // profile. Profile-bound + idempotent, so this is a no-op on the
-            // second/subsequent WebView spawn. Logs result via the message queue.
-            if (_webView != null)
-                MOTDWebView.TryLoadBundledExtensions(_webView);
-
-            return _webView != null;
-        }
-
-        private static void EnsureWebViewVisible()
-        {
-            if (_webViewElement != null)
-                _webViewElement.style.display = DisplayStyle.Flex;
+                // It can also fail later on, and then there is nothing new to be read.
+                bool neverWorked = _webView.IsAt(_homeUrl);
+                CleanupWebView();
+                ShowNoBrowser();
+                RefreshQueuePanel();
+                if (neverWorked) TryOpenSteamBrowser(_homeUrl);
+            };
+            return true;
         }
 
         private static void CleanupWebView()
         {
-            _useWebView = false;
-            if (_webView != null)
-            {
-                _webView.Cleanup();
-                _webView = null;
-            }
-            if (_webViewElement != null)
-            {
-                _webViewElement.RemoveFromHierarchy();
-                _webViewElement = null;
-            }
+            bool watched = IsWatching;
+            if (_webView != null) _webView.Cleanup();
+            _webView = null;
+            if (watched) Plugin.RefreshWorldScreens(overlayFollows: false);
         }
 
-        // ─── URL Conversion (autoplay/fullscreen embeds) ────────────
+        // ─── Watching the queue ─────────────────────────────────────
 
         /// <summary>
-        /// Converts YouTube, YouTube Music, Twitch, and Spotify URLs into
-        /// embeddable autoplay/fullscreen variants for the WebView.
-        /// Returns the original URL unchanged if no conversion applies.
-        ///
-        /// <paramref name="startOffsetSec"/>, when &gt; 0, appends a platform-
-        /// appropriate seek param so a late-joining client jumps into the
-        /// video where it's actually playing (mid-join sync). Ignored for
-        /// platforms with no meaningful seek (Twitch live, Spotify).
+        /// Whether the overlay shows the queue's video, which is the page behind the screens in
+        /// the world. A minimised one goes on with it: it can be heard as before.
         /// </summary>
-        public static string ConvertToEmbedUrl(string url, int startOffsetSec = 0)
+        public static bool IsWatching => _webView != null && _webView.Watches;
+
+        /// <summary>The same, and it can be seen.</summary>
+        internal static bool SeesScreens => IsWatching && _isVisible && !_isMinimized && !_settingsOpen;
+
+        private static void Watch()
         {
-            if (string.IsNullOrEmpty(url)) return url;
-            string lower = url.ToLowerInvariant();
-
-            // ── YouTube watch / short / live links ──
-            string ytId = null;
-            if (lower.Contains("youtube.com/watch"))
-            {
-                ytId = ExtractQueryParam(url, "v");
-            }
-            else if (lower.Contains("youtu.be/"))
-            {
-                try { ytId = new Uri(url).AbsolutePath.TrimStart('/').Split('?')[0].Split('/')[0]; } catch { }
-            }
-            else if (lower.Contains("youtube.com/shorts/"))
-            {
-                try
-                {
-                    int idx = lower.IndexOf("/shorts/") + 8;
-                    ytId = url.Substring(idx).Split('?')[0].Split('/')[0];
-                }
-                catch { }
-            }
-            else if (lower.Contains("youtube.com/live/"))
-            {
-                try
-                {
-                    int idx = lower.IndexOf("/live/") + 6;
-                    ytId = url.Substring(idx).Split('?')[0].Split('/')[0];
-                }
-                catch { }
-            }
-            // YouTube Music – music.youtube.com/watch?v=ID
-            else if (lower.Contains("music.youtube.com/watch"))
-            {
-                ytId = ExtractQueryParam(url, "v");
-            }
-
-            if (!string.IsNullOrEmpty(ytId))
-            {
-                // Use the full watch page, NOT the /embed/ URL.
-                // The embed player requires an iframe origin and returns error 153 when loaded
-                // directly in WebView2. youtube.com/watch works natively in WebView2 (Edge).
-                string baseUrl = "https://www.youtube.com/watch?v=" + ytId + "&autoplay=1";
-                if (startOffsetSec > 0) baseUrl += "&t=" + startOffsetSec + "s";
-                return baseUrl;
-            }
-
-            // ── Twitch channels and VODs ──
-            if (lower.Contains("twitch.tv"))
-            {
-                try
-                {
-                    var uri = new Uri(url);
-                    string path = uri.AbsolutePath.TrimStart('/');
-                    if (path.StartsWith("videos/"))
-                    {
-                        string vodId = path.Substring(7).Split('/')[0].Split('?')[0];
-                        string vodUrl = "https://player.twitch.tv/?video=" + vodId
-                            + "&parent=localhost&autoplay=true&muted=false";
-                        // Twitch VOD seek uses HhMmSs (the embed player accepts the same
-                        // format as the watch page). Live channels (handled below) can't
-                        // be seeked into — joining mid-stream gets the live edge.
-                        if (startOffsetSec > 0)
-                            vodUrl += "&time=" + FormatHhMmSs(startOffsetSec);
-                        return vodUrl;
-                    }
-                    string channel = path.Split('/')[0];
-                    if (!string.IsNullOrEmpty(channel)
-                        && channel != "directory" && channel != "settings"
-                        && channel != "downloads" && channel != "subscriptions")
-                    {
-                        return "https://player.twitch.tv/?channel=" + channel
-                            + "&parent=localhost&autoplay=true&muted=false";
-                    }
-                }
-                catch { }
-            }
-
-            // ── Spotify ──
-            if (lower.Contains("open.spotify.com/"))
-            {
-                try
-                {
-                    var uri = new Uri(url);
-                    string path = uri.AbsolutePath.TrimStart('/');
-                    if (path.StartsWith("embed/")) return url;
-                    if (path.StartsWith("track/") || path.StartsWith("album/")
-                        || path.StartsWith("playlist/") || path.StartsWith("episode/")
-                        || path.StartsWith("show/"))
-                    {
-                        return "https://open.spotify.com/embed/" + path;
-                    }
-                }
-                catch { }
-            }
-
-            // ── Direct media files: HTML5 media-fragment seek (#t=Ns) ──
-            // Works for <video>/<audio> the browser plays natively from a URL.
-            if (startOffsetSec > 0 && (IsDirectVideoUrl(url)))
-            {
-                // Don't double-append if the caller already supplied a fragment.
-                if (url.IndexOf('#') < 0) return url + "#t=" + startOffsetSec;
-            }
-
-            return url;
+            if (_webView == null || Plugin.Current == null || Cinema.IsOn) return;
+            _webView.Watches = true;
+            // Without screens at the rink this is the first place to show it.
+            Plugin.RefreshWorldScreens(overlayFollows: false);
+            RefreshQueuePanel();
         }
 
-        private static string FormatHhMmSs(int totalSec)
+        /// <summary>Back to the page that was there before.</summary>
+        private static void StopWatching()
         {
-            int h = totalSec / 3600;
-            int m = (totalSec % 3600) / 60;
-            int s = totalSec % 60;
-            return h + "h" + m + "m" + s + "s";
+            if (!IsWatching) return;
+            _webView.Watches = false;
+            Plugin.RefreshWorldScreens(overlayFollows: false);
+            RefreshQueuePanel();
         }
 
-        private static string ExtractQueryParam(string url, string key)
+        /// <summary>Nothing is on any more, or it is in the cinema now.</summary>
+        internal static void NothingToWatch()
         {
-            int q = url.IndexOf('?');
-            if (q < 0) return null;
-            string queryStr = url.Substring(q + 1);
-            string[] pairs = queryStr.Split('&');
-            foreach (var pair in pairs)
-            {
-                int eq = pair.IndexOf('=');
-                if (eq > 0 && pair.Substring(0, eq).Equals(key, StringComparison.OrdinalIgnoreCase))
-                    return Uri.UnescapeDataString(pair.Substring(eq + 1));
-            }
-            return null;
+            if (IsWatching) _webView.Watches = false;
         }
 
-        // ─── Ad-Block & Volume JS Injection ─────────────────────────
+        /// <summary>
+        /// A video begins on the screens. Whoever is still on the page that the browser opened with
+        /// gets to see it here too, unless it was already running when they came: that page is
+        /// the server's rules, more often than not.
+        /// </summary>
+        internal static void ScreensHaveNews()
+        {
+            if (_webView == null || IsWatching || ScreenPage.CameLate) return;
+            if (_webView.IsAt(_homeUrl) || _webView.IsAt(Plugin.MOTD_URL)) _webView.Watches = true;
+        }
 
-        internal static readonly string AdBlockJS =
-            "(function(){" +
-            "if(window.__motdAdBlock)return;" +
-            "window.__motdAdBlock=true;" +
-            "var s=document.createElement('style');" +
-            "s.textContent='" +
-            ".ytp-ad-module,.ytp-ad-overlay-container,.video-ads," +
-            ".ytd-promoted-sparkles-web-renderer,.ytd-display-ad-renderer," +
-            ".ytd-companion-slot-renderer,.ytd-action-companion-ad-renderer," +
-            ".ytd-in-feed-ad-layout-renderer,.ytp-ad-text,.ytp-ad-image," +
-            "#player-ads,.ytd-merch-shelf-renderer,.ad-container,.ad-banner," +
-            "[id^=google_ads],.adsbygoogle," +
-            "[data-a-target=video-ad-countdown]," +
-            "[data-test-selector=sad-overlay],.stream-display-ad," +
-            ".ad-slot,[data-testid=ad-slot]" +
-            "{display:none!important;visibility:hidden!important;height:0!important;}';" +
-            "document.head.appendChild(s);" +
-            "setInterval(function(){" +
-            "var skip=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button');" +
-            "if(skip)skip.click();" +
-            "var v=document.querySelector('video');" +
-            "if(v&&document.querySelector('.ad-showing')){v.currentTime=v.duration||9999;v.playbackRate=16;}" +
-            "},300);" +
-            "})();";
+        // ─── Volume ─────────────────────────────────────────────────
 
         public static float EffectiveVolume => _isMuted ? 0f : _globalVolume;
 
-        /// <summary>
-        /// The persistent hook script installed once at WebView creation (via
-        /// AddScriptToExecuteOnDocumentCreated). It runs before any page JS on
-        /// every navigation, so the engine's default 1.0 volume never reaches
-        /// the audio output. <see cref="BuildVolumeJS"/> only pushes the value;
-        /// the actual clamping is enforced by this hook.
-        ///
-        /// What it installs:
-        ///   • A safe default for window.__motdVol (0) so videos can't play loud
-        ///     before the first BuildVolumeJS arrives via EvaluateJS.
-        ///   • A getter/setter override on HTMLMediaElement.prototype.volume that
-        ///     snaps every write to __motdVol.
-        ///   • A play() wrapper that sets the volume immediately before playback.
-        ///   • A capture-phase loadstart listener for lazy-loaded players.
-        ///   • A MutationObserver as a final safety net.
-        /// </summary>
-        /// <summary>
-        /// SPA navigation tracker. The native WebView2 plugin only fires
-        /// CallOnStarted/CallOnLoaded for full-document navigations, so URL changes
-        /// driven by history.pushState/replaceState (YouTube video-to-video clicks,
-        /// any modern SPA) never reach C# — the URL bar stays stale.
-        ///
-        /// This hook monkey-patches history.pushState/replaceState and listens for
-        /// popstate + hashchange, posting "navTo:&lt;url&gt;" back to C# whenever the
-        /// address actually changes. Installed via AddScriptOnLoad so it runs at
-        /// document-start, before any page script can shim history itself.
-        ///
-        /// Guarded by window.__motdNavHook to stay idempotent across persistent
-        /// documents (SPA pushState doesn't reload, so the same script wouldn't run
-        /// twice — but full navigations get a fresh window and re-install cleanly).
-        /// </summary>
-        internal const string NavTrackerJS =
-            "(function(){" +
-            "if(window.__motdNavHook)return;" +
-            "window.__motdNavHook=true;" +
-            "var last=location.href;" +
-            "function send(){" +
-            "try{var h=location.href;if(h===last)return;last=h;" +
-            "if(window.Unity&&typeof window.Unity.call==='function')" +
-            "window.Unity.call('navTo:'+h);}catch(_e){}" +
-            "}" +
-            "try{var p=history.pushState;history.pushState=function(){" +
-            "var r=p.apply(this,arguments);send();return r;};}catch(_e){}" +
-            "try{var rp=history.replaceState;history.replaceState=function(){" +
-            "var r=rp.apply(this,arguments);send();return r;};}catch(_e){}" +
-            "window.addEventListener('popstate',send);" +
-            "window.addEventListener('hashchange',send);" +
-            // Light safety net for SPAs that route via a custom mechanism — 1Hz poll
-            // is imperceptible cost. Real SPAs (YouTube, Twitch) use the history API
-            // so this rarely fires, but cheap insurance.
-            "setInterval(send,1000);" +
-            "})();";
-
-        internal const string PersistentVolumeHookJS =
-            "(function(){" +
-            "if(window.__motdVolHook)return;" +
-            "window.__motdVolHook=true;" +
-            // Default to silence until C# pushes a real value. Without this, the
-            // setter override would let through the engine default of 1.0 because
-            // __motdVol would be undefined.
-            "if(window.__motdVol==null)window.__motdVol=0;" +
-            "function apply(){try{document.querySelectorAll('video,audio').forEach(function(e){try{e.volume=window.__motdVol;}catch(_e){}});}catch(_e){}}" +
-            "try{var p=HTMLMediaElement.prototype;var d=Object.getOwnPropertyDescriptor(p,'volume');" +
-            "if(d&&d.set&&d.get){Object.defineProperty(p,'volume',{configurable:true," +
-            "get:function(){return d.get.call(this);}," +
-            "set:function(v){var o=window.__motdVol;d.set.call(this,(o!=null)?o:v);}});}}catch(_e){}" +
-            "try{var op=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){try{this.volume=window.__motdVol;}catch(_e){}return op.apply(this,arguments);};}catch(_e){}" +
-            "try{document.addEventListener('loadstart',function(e){var t=e.target;if(t&&(t.tagName==='VIDEO'||t.tagName==='AUDIO')){try{t.volume=window.__motdVol;}catch(_e){}}},true);}catch(_e){}" +
-            "try{new MutationObserver(apply).observe(document.body||document.documentElement,{childList:true,subtree:true});}catch(_e){}" +
-            "})();";
-
-        /// <summary>
-        /// Push a volume value into the page AND install the clamping hooks if they
-        /// aren't already in place. The hook setup is normally done once at WebView
-        /// creation by <see cref="PersistentVolumeHookJS"/> — but if the native plugin
-        /// is older than the C# mod (missing _CWebViewPlugin_AddScriptOnLoad), the
-        /// persistent injection silently no-ops and this is the only thing keeping
-        /// videos from playing at the engine default 1.0.
-        ///
-        /// The hook block is guarded by <c>window.__motdVolHook</c>, so it's idempotent
-        /// — runs once per page, regardless of how many times BuildVolumeJS is invoked.
-        /// </summary>
-        internal static string BuildVolumeJS(float volume)
-        {
-            string volStr = volume.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-            return
-                "(function(){" +
-                "window.__motdVol=" + volStr + ";" +
-                "function apply(){try{document.querySelectorAll('video,audio').forEach(function(e){try{e.volume=window.__motdVol;}catch(_e){}});}catch(_e){}}" +
-                "apply();" +
-                "if(!window.__motdVolHook){" +
-                "window.__motdVolHook=true;" +
-                // Setter override: every volume write snaps to __motdVol. Without this,
-                // a re-render or DOM swap (e.g. chat-notification UI churn that causes
-                // YouTube to re-mount its player) lets a fresh element play at 1.0
-                // until the next observer tick.
-                "try{var p=HTMLMediaElement.prototype;var d=Object.getOwnPropertyDescriptor(p,'volume');" +
-                "if(d&&d.set&&d.get){Object.defineProperty(p,'volume',{configurable:true," +
-                "get:function(){return d.get.call(this);}," +
-                "set:function(v){var o=window.__motdVol;d.set.call(this,(o!=null)?o:v);}});}}catch(_e){}" +
-                "try{var op=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){try{this.volume=window.__motdVol;}catch(_e){}return op.apply(this,arguments);};}catch(_e){}" +
-                "try{document.addEventListener('loadstart',function(e){var t=e.target;if(t&&(t.tagName==='VIDEO'||t.tagName==='AUDIO')){try{t.volume=window.__motdVol;}catch(_e){}}},true);}catch(_e){}" +
-                "try{new MutationObserver(apply).observe(document.body||document.documentElement,{childList:true,subtree:true});}catch(_e){}" +
-                "}" +
-                "})();";
-        }
-
-        private static void InjectAdBlockJS()
-        {
-            if (_webView == null) return;
-            _webView.EvaluateJS(AdBlockJS);
-        }
-
-        /// <summary>
-        /// Injected on every page load in the overlay WebView.
-        /// Listens for the video 'ended' event (fires synchronously before the player
-        /// can change src or navigate away) and notifies C# to advance the queue.
-        /// A MutationObserver attaches the listener to video elements added after inject.
-        /// (YouTube chrome is NOT hidden here — the user is browsing interactively.)
-        ///
-        /// The "ended" message includes window.__motdItemId so the server can validate
-        /// it's still the active queue item before advancing. If __motdItemId is 0
-        /// (random page the player navigated to), the hook silently drops the event
-        /// — random browsing must not advance the shared queue.
-        /// </summary>
-        private static void InjectMediaHelperJS()
-        {
-            if (_webView == null) return;
-            _webView.EvaluateJS(
-                "(function(){" +
-                "if(window.__motdMedia)return;" +
-                "window.__motdMedia=true;" +
-                // YouTube autoplay-next killer. The autoplay-toggle button in the
-                // player chrome controls whether the next recommended video plays
-                // when the current one ends. If it's ON, YouTube swaps the player
-                // src to the next video within ~1s of 'ended' firing, and our
-                // delayed notifyEnded check below incorrectly bails (it sees a
-                // video "still playing" and assumes ad→main transition). Click
-                // the toggle off as soon as we can find it; the preference then
-                // persists via YouTube's PREF cookie, so we don't have to keep
-                // watching.
-                //
-                // Selector + aria-label safety: YouTube periodically renames its
-                // class names, so we verify the matched element's aria-label
-                // mentions "autoplay" before clicking. Avoids us hitting an
-                // unrelated button if .ytp-autonav-toggle-button gets reused for
-                // something else in a future YT release.
-                //
-                // Observer auto-disconnects: once we've successfully toggled the
-                // button, or after 30s (player chrome is loaded by then in every
-                // case I've seen), we stop watching. Without this, we'd run a
-                // querySelector on every DOM mutation forever — YouTube mutates
-                // the DOM dozens of times per second during playback, so the
-                // ambient cost is non-trivial.
-                "var _ytObs=null,_ytKilled=false;" +
-                "function killYtAutoplay(){" +
-                "if(_ytKilled)return;" +
-                "try{var t=document.querySelector('.ytp-autonav-toggle-button');" +
-                "if(!t)return;" +
-                "var label=(t.getAttribute('aria-label')||'').toLowerCase();" +
-                "if(label.indexOf('autoplay')===-1)return;" + // wrong button — bail
-                "if(t.getAttribute('aria-checked')==='true'){try{t.click();}catch(_e){}}" +
-                "_ytKilled=true;" +
-                "if(_ytObs){_ytObs.disconnect();_ytObs=null;}" +
-                "}catch(_e){}" +
-                "}" +
-                "setTimeout(killYtAutoplay,800);" +
-                "setTimeout(killYtAutoplay,2500);" +
-                "setTimeout(killYtAutoplay,5000);" +
-                "try{_ytObs=new MutationObserver(killYtAutoplay);" +
-                "_ytObs.observe(document.body||document.documentElement,{childList:true,subtree:true});" +
-                "setTimeout(function(){if(_ytObs){_ytObs.disconnect();_ytObs=null;}},30000);" +
-                "}catch(_e){}" +
-                "var _sent=false;" +
-                "function notifyEnded(){" +
-                "var id=window.__motdItemId||0;" +
-                "if(id===0)return;" + // not a queue item — drop
-                // Ad → main transition can fire 'ended' on the ad video; by the time
-                // this delayed notify runs, the main video is already playing in the
-                // same element. Recheck — but ONLY inside the main player container,
-                // because hover-preview loops on YouTube's recommended-videos rail are
-                // also <video> elements that report !paused && !ended, and the overlay
-                // browse view shows those previews; checking them all would reset the
-                // guard for legitimate end-of-video events.
-                "var mp=document.querySelector('#movie_player, .html5-video-player');" +
-                "if(mp){" +
-                "var vids=mp.querySelectorAll('video');" +
-                "for(var i=0;i<vids.length;i++){" +
-                "var w=vids[i];" +
-                "if(w&&!w.paused&&!w.ended&&w.currentTime>0.5&&isFinite(w.duration)&&w.currentTime<w.duration-1){" +
-                "_sent=false;return;}}" +
-                "}" +
-                "if(window.Unity&&typeof window.Unity.call==='function')" +
-                "window.Unity.call('videoEnded:'+id);" +
-                "}" +
-                // onEnded: guard against ads and duplicate signals
-                "function onEnded(e){" +
-                "var v=e.target;" +
-                "if(!v||!isFinite(v.duration)||v.duration<=5)return;" +
-                // AdBlock JS fast-forwards ads via playbackRate=16; surviving rate at
-                // 'ended' time tells us this was an ad we sped past, not the queued video.
-                "if(v.playbackRate>3)return;" +
-                // Fallback: YouTube ad markers on the player container.
-                "var p=v.closest&&v.closest('.html5-video-player');" +
-                "if(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')))return;" +
-                "if(document.querySelector('.ad-showing'))return;" +
-                "if(_sent)return;" +
-                "_sent=true;" +
-                "setTimeout(notifyEnded,1500);" +
-                "}" +
-                // Attach the ended listener once per element
-                "function attach(v){" +
-                "if(!v||v.__motdBound)return;" +
-                "v.__motdBound=true;" +
-                "v.addEventListener('ended',onEnded);" +
-                "}" +
-                // Attach to any video elements already in the DOM
-                "document.querySelectorAll('video').forEach(attach);" +
-                // Watch for video elements added later (async player init, SPA navigation)
-                "new MutationObserver(function(){" +
-                "document.querySelectorAll('video').forEach(attach);" +
-                "}).observe(document.body||document.documentElement,{childList:true,subtree:true});" +
-                "})();"
-            );
-        }
-
         private static void ApplyWebViewVolume()
         {
-            if (_webView == null) return;
-            float vol = _isMuted ? 0f : _globalVolume;
-            _webView.EvaluateJS(BuildVolumeJS(vol));
-        }
-
-        private static void ApplyWorldScreenVolume()
-        {
-            float vol = _isMuted ? 0f : _globalVolume;
-            MOTDWorldScreen.SetVolume(vol);
+            if (_webView != null) _webView.Volume = EffectiveVolume;
         }
 
         private static void ApplyAllVolumes()
         {
             ApplyWebViewVolume();
-            ApplyWorldScreenVolume();
+            MOTDWorldScreen.SetVolume(EffectiveVolume);
         }
 
         // ─── Audio / Screen Toggle ──────────────────────────────────
@@ -1461,6 +879,14 @@ namespace WebsiteMOTD
             MOTDWorldScreen.SetScreensVisible(!_screensDisabled);
             SettingsMoved?.Invoke();
             SaveSettings();
+        }
+
+        private static void ToggleCinemaScreens()
+        {
+            _cinemaScreensEnabled = !_cinemaScreensEnabled;
+            SettingsMoved?.Invoke();
+            SaveSettings();
+            Plugin.RefreshWorldScreens(overlayFollows: false);
         }
 
         // The sliders' setters. They run for every step of a drag, so that it can be heard
@@ -1482,18 +908,12 @@ namespace WebsiteMOTD
             ApplyWebViewZoom();
         }
 
-        private static void SetScreenCaptureFps(float fps)
-        {
-            _screenCaptureFps = Mathf.RoundToInt(fps);
-            SettingsMoved?.Invoke();
-            MOTDWorldScreen.ApplyCaptureFps(_screenCaptureFps);
-        }
 
         private static void SetScreenResolutionScale(float scale)
         {
             _screenResolutionScale = scale;
             SettingsMoved?.Invoke();
-            MOTDWorldScreen.ApplyResolutionScale(_screenResolutionScale);
+            ScreenPage.Resize(_screenResolutionScale);
         }
 
         // ─── Settings Panel & Minimize ──────────────────────────────
@@ -1540,7 +960,7 @@ namespace WebsiteMOTD
                 TakeInput();
             }
 
-            _webView?.SetVisible(!_isMinimized);
+            if (_webView != null) _webView.Visible = !_isMinimized;
         }
 
         private static void BuildAndShowMiniBar()
@@ -1577,9 +997,7 @@ namespace WebsiteMOTD
 
         private static void ApplyWebViewZoom()
         {
-            if (_webView == null) return;
-            string zStr = _zoomLevel.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-            _webView.EvaluateJS("document.documentElement.style.zoom='" + zStr + "';");
+            if (_webView != null) _webView.Zoom = _zoomLevel;
         }
 
         // ─── Build Settings Panel ──────────────────────────────────
@@ -1604,19 +1022,18 @@ namespace WebsiteMOTD
                 () => (_zoomLevel - 0.5f) / 1.5f, v => SetZoom(0.5f + v * 1.5f),
                 () => Mathf.RoundToInt(_zoomLevel * 100f) + "%");
             AddSwitchRow(display, "Level screens",
-                "The video screens at the rink.",
+                "The two video screens at the rink.",
                 () => !_screensDisabled, ToggleScreens);
-            AddSliderRow(display, "Screen frame rate",
-                "For the screens at the rink. Higher is smoother if your CPU keeps up, lower is steadier on weaker machines.",
-                () => (_screenCaptureFps - 30f) / 110f, v => SetScreenCaptureFps(30f + v * 110f),   // 30 to 140
-                () => _screenCaptureFps + " fps");
+            AddSwitchRow(display, "Cinema screens",
+                "The big screen in the cinema and the one in Open World's theatre.",
+                () => _cinemaScreensEnabled, ToggleCinemaScreens);
             AddSliderRow(display, "Screen resolution",
-                "How sharp the screens at the rink are. Lower leaves the CPU more room to hold the frame rate.",
+                "How sharp all of these screens are. Lower is easier on an older graphics card.",
                 () => (_screenResolutionScale - 0.4f) / 0.6f, v => SetScreenResolutionScale(0.4f + v * 0.6f),   // 0.4 to 1.0
                 () => Mathf.RoundToInt(1080f * _screenResolutionScale) + "p");
 
             VisualElement sound = Theme.MakeSection(scroll, "Sound");
-            AddSliderRow(sound, "Volume", "For the page and for the screens at the rink.",
+            AddSliderRow(sound, "Volume", "For the page and for all of the screens.",
                 HeardVolume, SetVolume,
                 () => Mathf.RoundToInt(HeardVolume() * 100f) + "%");
             AddSwitchRow(sound, "Mute", "No sound from either of them.", () => _isMuted, ToggleMute);
@@ -1709,18 +1126,27 @@ namespace WebsiteMOTD
             _globalVolume          = ClientConfig.Volume;
             _isMuted               = ClientConfig.Muted;
             _screensDisabled       = ClientConfig.ScreensDisabled;
+            _cinemaScreensEnabled  = ClientConfig.CinemaScreensEnabled;
             _zoomLevel             = ClientConfig.Zoom;
-            _screenCaptureFps      = ClientConfig.CaptureFps;
             _screenResolutionScale = ClientConfig.ScreenResolutionScale;
             _optedOut              = ClientConfig.OptedOut;
             _settingsLoaded        = true;
             Plugin.Log("MOTD settings loaded from ClientMOTD.json.");
         }
 
-        /// <summary>True if the user has disabled the in-world screens locally.</summary>
+        /// <summary>True if the user has switched off the two screens at the rink.</summary>
         public static bool ScreensDisabled
         {
             get { EnsureSettingsLoaded(); return _screensDisabled; }
+        }
+
+        /// <summary>
+        /// False if the user has switched off the screens one goes to in order to watch something:
+        /// the big one in the cinema mode and the one in OpenWorld's theatre.
+        /// </summary>
+        public static bool CinemaScreensEnabled
+        {
+            get { EnsureSettingsLoaded(); return _cinemaScreensEnabled; }
         }
 
         /// <summary>
@@ -1754,8 +1180,8 @@ namespace WebsiteMOTD
         {
             if (Plugin.IsHeadless()) return; // client-only config
             // Single disk write for all settings fields (batched save).
-            ClientConfig.SaveSettings(_globalVolume, _isMuted, _screensDisabled, _zoomLevel,
-                                      _screenCaptureFps, _screenResolutionScale);
+            ClientConfig.SaveSettings(_globalVolume, _isMuted, _screensDisabled, _cinemaScreensEnabled, _zoomLevel,
+                                      _screenResolutionScale);
         }
 
         private static void ShowConfirmDialog(string url, string domain)
@@ -1780,10 +1206,10 @@ namespace WebsiteMOTD
             words.style.paddingBottom = 0f;
             dialog.Add(words);
 
-            // Note the destination differs by platform. The inline WebView only works on
-            // Windows, so other platforms fall back to the Steam overlay browser (handled
-            // in ShowConfirmed).
-            string destination = MOTDWebView.IsSupportedPlatform()
+            // Note the destination differs. The inline WebView only works on Windows, and can
+            // be switched off, so others fall back to the Steam overlay browser (handled in
+            // ShowConfirmed).
+            string destination = WebViewGate.Allowed
                 ? "in the MOTD browser"
                 : "in the Steam overlay browser";
             words.Add(Theme.MakeText("The server wants to open this page " + destination + ":", Theme.TextPrimary));
@@ -1923,10 +1349,8 @@ namespace WebsiteMOTD
 
             titleBar.Add(Theme.MakeButton("Reload", () =>
             {
-                if (_useWebView && _webView != null)
-                    _webView.Reload();
-                else if (!string.IsNullOrEmpty(_url))
-                    NavigateTo(_url, addToHistory: false);
+                if (_webView != null) _webView.Reload();
+                else NavigateTo(_url);
             }));
 
             titleBar.Add(Theme.MakeButton("Home", () =>
@@ -1975,8 +1399,8 @@ namespace WebsiteMOTD
             // Queue panel on the left
             BuildQueuePanel(body);
 
-            // Browser host on the right — the WebView element is mounted here by
-            // InitWebViewIfNeeded (or the "WebView unavailable" notice).
+            // Browser host on the right — MOTDWebView mounts its element here (or there is
+            // the "Browser engine unavailable" notice).
             _browserHost = new VisualElement();
             Theme.TakeShare(_browserHost, 1f);
             _browserHost.style.backgroundColor = Theme.Shade;
@@ -2087,7 +1511,7 @@ namespace WebsiteMOTD
             ButtonFace.Of(add).Rest = Theme.AccentDim;
             addRow.Add(add);
 
-            addRow.Add(Theme.MakeButton("Use current", () =>
+            if (_hasPage) addRow.Add(Theme.MakeButton("Use current", () =>
             {
                 if (!string.IsNullOrEmpty(_url))
                 {
@@ -2175,7 +1599,25 @@ namespace WebsiteMOTD
             }
             else
             {
-                AddQueueItemText(_queueNowPlayingBox, current.Username, current.Url, 34);
+                AddQueueItemText(_queueNowPlayingBox, "", current, 90);
+
+                Label time = Theme.MakeLabel("", Theme.TEXT_SMALL, Theme.TextMuted);
+                void Draw() => time.text = TimeOf(current);
+                Draw();
+                time.schedule.Execute(Draw).Every(500);
+                _queueNowPlayingBox.Add(time);
+
+                // In the cinema the place to watch it is the hall, for those who can see it there.
+                bool elsewhere = _webView == null;
+                if (elsewhere || !IsWatching && !Cinema.IsOn)
+                {
+                    Button watch = elsewhere
+                        ? Theme.MakeRowButton("Watch in Steam", () => TryOpenSteamBrowser(AddressNow(current)))
+                        : Theme.MakeRowButton("Watch it here", Watch);
+                    watch.style.marginLeft = 0f;
+                    watch.style.marginTop = Theme.GAP;
+                    _queueNowPlayingBox.Add(watch);
+                }
 
                 // Skip control. Owners can drop their own video without needing votes
                 // (single-click button). Everyone else gets a vote-skip with a progress
@@ -2232,7 +1674,7 @@ namespace WebsiteMOTD
                     var info = new VisualElement();
                     Theme.TakeShare(info, 1f);
                     info.style.overflow = Overflow.Hidden;
-                    AddQueueItemText(info, (i + 1) + ". " + item.Username, item.Url, 28);
+                    AddQueueItemText(info, (i + 1) + ". ", item, 60);
                     row.Add(info);
 
                     // Remove button: visible for your own items always, and for
@@ -2273,20 +1715,41 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Who queued something, and where it goes. Both come from another player, so markup
-        /// in them is shown and not drawn.
+        /// What somebody has queued, and who. Both come from another player, so markup in them
+        /// is shown and not drawn. While it isn't known how a video is called, its address has
+        /// to do.
         ///
-        /// The address is cut by the character, to about one line. The CSS recipe for that
+        /// It is cut by the character. The CSS recipe for that
         /// (NoWrap + overflow:Hidden + textOverflow:Ellipsis) makes the label collapse to
         /// invisible in our Unity build; UI Toolkit's min-width:auto interacts badly with it.
         /// </summary>
-        private static void AddQueueItemText(VisualElement parent, string who, string url, int maxChars)
+        private static void AddQueueItemText(VisualElement parent, string number, QueueItem item, int maxChars)
         {
-            Label name = Theme.MakeText(who, Theme.TextPrimary);
-            Label address = Theme.MakeText(ShortUrl(url, maxChars), Theme.TextMuted);
-            name.enableRichText = address.enableRichText = false;
-            parent.Add(name);
-            parent.Add(address);
+            Label title = Theme.MakeText(number + (QueueTitles.Of(item.Url) is string name ? Shorten(name, maxChars) : ShortUrl(item.Url, 34)), Theme.TextPrimary);
+            Label who = Theme.MakeText(item.Username, Theme.TextMuted);
+            title.enableRichText = who.enableRichText = false;
+            parent.Add(title);
+            parent.Add(who);
+        }
+
+        /// <summary>
+        /// Where to find an item outside the game, at the second the others are at. A live stream
+        /// has no length, and is wanted as it is.
+        /// </summary>
+        private static string AddressNow(QueueItem item) =>
+            QueueLink.Parse(item.Url).At(QueueSync.Length(item.Id) > 0 ? QueueSync.Elapsed(item.Id) : 0);
+
+        /// <summary>How far on an item is, and how long it goes on, as far as that is known.</summary>
+        private static string TimeOf(QueueItem item)
+        {
+            double elapsed = QueueSync.Elapsed(item.Id), length = QueueSync.Length(item.Id);
+            if (elapsed <= 0) return QueueSync.ServerKeepsTime ? "Starting..." : "";
+            string Clock(double seconds)
+            {
+                var time = TimeSpan.FromSeconds(Math.Floor(seconds));
+                return time.TotalHours >= 1 ? (int)time.TotalHours + time.ToString(@"\:mm\:ss") : time.ToString(@"m\:ss");
+            }
+            return length > 0 ? Clock(Math.Min(elapsed, length)) + " / " + Clock(length) : Clock(elapsed);
         }
 
         /// <summary>
@@ -2326,7 +1789,14 @@ namespace WebsiteMOTD
             string s = url ?? "";
             foreach (string start in new[] { "https://", "http://", "www." })
                 if (s.StartsWith(start, StringComparison.OrdinalIgnoreCase)) s = s.Substring(start.Length);
-            return s.Length <= max ? s : s.Substring(0, max - 1) + "…";
+            return Shorten(s, max);
+        }
+
+        private static string Shorten(string s, int max)
+        {
+            if (s.Length <= max) return s;
+            // Not through the middle of an emoji
+            return s.Substring(0, char.IsHighSurrogate(s[max - 2]) ? max - 2 : max - 1).TrimEnd() + "…";
         }
 
         private static void BuildFooter(VisualElement card)
@@ -2335,25 +1805,16 @@ namespace WebsiteMOTD
             footer.style.paddingTop = footer.style.paddingBottom = 12f;
             card.Add(footer);
 
-            Button steam = Theme.MakeFooterButton("Steam browser", () =>
-            {
-                string url = _urlField != null ? _urlField.value.Trim() : _url;
-                TryOpenSteamBrowser(url);
-                if (!SteamManager.IsInitialized) OpenExternal(url);
-            });
+            Button steam = Theme.MakeFooterButton("Steam browser", () => TryOpenSteamBrowser(AddressInBar()));
             steam.style.marginLeft = 0f;
             footer.Add(steam);
 
-            footer.Add(Theme.MakeFooterButton("My browser", () =>
-            {
-                string url = _urlField != null ? _urlField.value.Trim() : _url;
-                OpenExternal(url);
-            }));
+            footer.Add(Theme.MakeFooterButton("My browser", () => OpenExternal(AddressInBar())));
 
             // Rules-acknowledgement notice — any way of dismissing/leaving this MOTD
             // (Got it!, Close, opening an external browser) is treated as the player
             // acknowledging the server rules, so state it where they can't miss it.
-            Label rules = Theme.MakeText("Closing this window means you agree to the server rules.", Theme.TextPrimary);
+            Label rules = Theme.MakeText(_hasPage ? "Closing this window means you agree to the server rules." : "", Theme.TextPrimary);
             rules.style.unityTextAlign = TextAnchor.MiddleRight;
             Theme.TakeShare(rules, 1f);
             rules.style.marginLeft = Theme.PAD;
@@ -2363,13 +1824,19 @@ namespace WebsiteMOTD
             footer.Add(Theme.MakeFooterButton("Got it!", Hide, primary: true));
         }
 
+        /// <summary>What is in the address bar, for a browser outside the game. Those only take it whole.</summary>
+        private static string AddressInBar()
+        {
+            string url = _urlField?.value.Trim();
+            if (string.IsNullOrEmpty(url)) url = _url;
+            return string.IsNullOrEmpty(url) || url.StartsWith("http://") || url.StartsWith("https://") ? url : "https://" + url;
+        }
+
         private static void OpenExternal(string url)
         {
+            if (string.IsNullOrEmpty(url)) return;
             try
             {
-                if (string.IsNullOrWhiteSpace(url)) url = _url;
-                if (string.IsNullOrWhiteSpace(url)) return; // nothing to open
-                if (!url.StartsWith("http")) url = "https://" + url;
                 Application.OpenURL(url);
             }
             catch (Exception ex)
@@ -2505,8 +1972,7 @@ namespace WebsiteMOTD
     /// polling so this still works even when our BlockGameplayInput has disabled
     /// every InputActionMap — and is cross-platform (Unity Input System works on
     /// Linux too), so this never reaches the native WebView code path on its own.
-    /// MOTDUI.Show internally falls back to the Steam overlay on non-Windows, so
-    /// pressing it on Linux is safe: it never tries to load WebView.dll.
+    /// Where there is no browser it brings up the queue without one.
     /// </summary>
     internal class MOTDHotkeyPoller : MonoBehaviour
     {

@@ -19,6 +19,9 @@
     <OutputPath>$(ModRoot)B$(GameBuild)\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 
+    <!-- tools\ holds programs of its own, with their own project files -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools\**</DefaultItemExcludes>
+
     <!-- Unity's modules are built for netstandard 2.1, whose types live in the game's own
          mscorlib and not in .NET Framework 4.8's. So the runtime comes from libs\ as well. -->
     <NoStdLib>true</NoStdLib>
@@ -34,6 +37,7 @@
     <GameRef Include="UnityEngine.TextCoreTextEngineModule;UnityEngine.TextCoreFontEngineModule;UnityEngine.TextRenderingModule" />
     <GameRef Include="UnityEngine.IMGUIModule;UnityEngine.PhysicsModule;UnityEngine.AudioModule" />
     <GameRef Include="UnityEngine.JSONSerializeModule;UnityEngine.InputLegacyModule" />
+    <GameRef Include="UnityEngine.AssetBundleModule;UnityEngine.UnityWebRequestModule;Unity.TextMeshPro" />
     <GameRef Include="Unity.Collections;Unity.InputSystem;Unity.Netcode.Runtime" />
     <GameRef Include="com.rlabrecque.steamworks.net;Newtonsoft.Json" />
     <GameRef Include="netstandard;mscorlib;System;System.Core;System.Memory" />
@@ -44,8 +48,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- What the pages in the in-game browser run, see src\Browser\Browser.cs -->
+    <EmbeddedResource Include="src\Browser\*.js;src\Browser\*.html" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Enumerate native\ folder contents for copying to output -->
     <NativeContent Include="$(ProjectDir)native\**\*.*" />
+    <!-- The cinema's model, light, pictures and sounds, made by tools\cinema -->
+    <CinemaContent Include="$(ProjectDir)assets\cinema\*.bundle" />
   </ItemGroup>
 
   <Target Name="CopyNativeFiles" AfterTargets="Build">
@@ -54,6 +65,7 @@
           DestinationFiles="@(NativeContent->'$(ModRoot)native\%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true"
           ContinueOnError="true" />
+    <Copy SourceFiles="@(CinemaContent)" DestinationFolder="$(ModRoot)cinema" SkipUnchangedFiles="true" ContinueOnError="true" />
   </Target>
 
 </Project>

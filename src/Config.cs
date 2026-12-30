@@ -116,6 +116,10 @@ namespace WebsiteMOTD
         // stall on that item forever. 0 disables the cap.
         public int max_item_seconds = 1800;
 
+        // Whether the server has the cinema: its own game mode, which anyone can vote
+        // for with /mode cinema and a moderator can switch to. Set to false to go without.
+        public bool cinema_enabled = true;
+
         // Host allowlist for the shared queue. Domain is matched against
         // the URL's host; subdomains are accepted (e.g. "youtube.com"
         // also allows "m.youtube.com"). An empty list disables the
@@ -140,6 +144,7 @@ namespace WebsiteMOTD
     {
         public static bool ScreensEnabled => _data.screens_enabled;
         public static bool QueueEnabled   => _data.queue_enabled;
+        public static bool CinemaEnabled  => _data.cinema_enabled;
         public static string MotdUrl      => _data.motd_url;
 
         /// <summary>Browse-row buttons ("Name|URL" entries), defaults if cleared.</summary>
@@ -259,7 +264,7 @@ namespace WebsiteMOTD
                     // newer fields (e.g. browse_links). Rewrite it so the full
                     // current schema — with sensible defaults — is present for the
                     // admin to edit. Parsed values (incl. manual edits) are kept.
-                    if (!raw.Contains("browse_links"))
+                    if (!raw.Contains("browse_links") || !raw.Contains("cinema_enabled"))
                     {
                         Save(jsonPath);
                         Plugin.Log("Backfilled new fields into ServerMOTD.json.");
@@ -345,7 +350,10 @@ namespace WebsiteMOTD
     {
         public float volume = 0.5f;
         public bool muted = false;
+        // The two screens at the rink, and nothing else.
         public bool screens_disabled = false;
+        // The big screen in the cinema mode and the one in OpenWorld's theatre.
+        public bool cinema_screens_enabled = true;
         public float zoom = 1.0f;
         public List<string> trusted_sites = new List<string>();
 
@@ -356,16 +364,8 @@ namespace WebsiteMOTD
         // Persisted so the choice sticks.
         public bool opted_out = false;
 
-        // ── World/theatre video tuning (smoothness ↔ sharpness/CPU) ──
-        // Target capture rate for the in-world video screens. The native plugin
-        // captures on a fixed-cadence loop at this rate (even pacing kills the
-        // judder). 60 is a good default for high-refresh monitors; lower if the
-        // CPU can't finish captures in time, raise for very high-refresh setups.
-        // Actual rate is still bounded by capture throughput. 30–140.
-        public int screen_capture_fps = 60;
-        // Capture resolution scale (×1920×1080). 1.0 = full sharpness (default);
-        // drop to e.g. 0.67 (→1280×720) on weaker CPUs to give each capture more
-        // headroom and hold the target fps. Clamped 0.4–1.0.
+        // How sharp the picture on the screens in the world is (×1920×1080). 1.0 is the
+        // default; e.g. 0.67 (→1280×720) is easier on an older graphics card. Clamped 0.4–1.0.
         public float screen_resolution_scale = 1.0f;
 
         // ── Native WebView kill switch + crash recovery (see WebViewGate) ──
@@ -404,6 +404,12 @@ namespace WebsiteMOTD
             set { EnsureLoaded(); _data.screens_disabled = value; Save(); }
         }
 
+        /// <summary>The big screen in the cinema mode and the one in OpenWorld's theatre. On unless the player says otherwise.</summary>
+        public static bool CinemaScreensEnabled
+        {
+            get { EnsureLoaded(); return _data.cinema_screens_enabled; }
+        }
+
         /// <summary>
         /// True if the player chose "Deny &amp; opt out" on the join confirmation dialog.
         /// Opted-out clients get no auto-overlay on join and no in-world
@@ -421,13 +427,7 @@ namespace WebsiteMOTD
             set { EnsureLoaded(); _data.zoom = value; Save(); }
         }
 
-        /// <summary>Target capture rate (fps) for the in-world video screens. 30–140.</summary>
-        public static int CaptureFps
-        {
-            get { EnsureLoaded(); return Mathf.Clamp(_data.screen_capture_fps, 30, 140); }
-        }
-
-        /// <summary>Capture resolution scale for the world screens (×1080p). 0.4–1.0.</summary>
+        /// <summary>Resolution of the world screens (×1080p). 0.4–1.0.</summary>
         public static float ScreenResolutionScale
         {
             get { EnsureLoaded(); return Mathf.Clamp(_data.screen_resolution_scale, 0.4f, 1.0f); }
@@ -473,18 +473,15 @@ namespace WebsiteMOTD
         /// Persist all UI settings in a single disk write. Cheaper than setting
         /// each property individually (each setter would Save() on its own).
         /// </summary>
-        public static void SaveSettings(float volume, bool muted, bool screensDisabled, float zoom,
-                                        int captureFps, float resolutionScale)
+        public static void SaveSettings(float volume, bool muted, bool screensDisabled, bool cinemaScreensEnabled, float zoom,
+                                        float resolutionScale)
         {
             EnsureLoaded();
             _data.volume                  = Mathf.Clamp01(volume);
             _data.muted                   = muted;
             _data.screens_disabled        = screensDisabled;
+            _data.cinema_screens_enabled  = cinemaScreensEnabled;
             _data.zoom                    = Mathf.Clamp(zoom, 0.5f, 2.0f);
-            // Must match the 30–140 range used by the getter, loader, UI slider, and
-            // ApplyCaptureFps. The old 10–60 clamp silently capped any saved value at
-            // 60, so a user who picked a higher fps got it live but lost it on reload.
-            _data.screen_capture_fps      = Mathf.Clamp(captureFps, 30, 140);
             _data.screen_resolution_scale = Mathf.Clamp(resolutionScale, 0.4f, 1.0f);
             Save();
         }
@@ -545,7 +542,6 @@ namespace WebsiteMOTD
                     if (parsed != null) _data = parsed;
                     _data.volume = Mathf.Clamp01(_data.volume);
                     _data.zoom   = Mathf.Clamp(_data.zoom, 0.5f, 2.0f);
-                    _data.screen_capture_fps       = Mathf.Clamp(_data.screen_capture_fps, 30, 140);
                     _data.screen_resolution_scale  = Mathf.Clamp(_data.screen_resolution_scale, 0.4f, 1.0f);
                     if (_data.trusted_sites == null)
                         _data.trusted_sites = new List<string>();

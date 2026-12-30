@@ -1,0 +1,36 @@
+using System.Numerics;
+using WebsiteMOTD;
+
+/// <summary>What the snack bar, the box office and the shops sell with: machines and tills.</summary>
+abstract partial class Builder
+{
+    /// <summary>An old cash register, all brass scrolls and round keys. Its keys to who looks. 0.46 wide, 0.62 high, stands on its spot.</summary>
+    protected void Till(Spot s)
+    {
+        Vector4 brass = Rgb(212, 158, 84, 0.95f), dark = Rgb(96, 64, 34, 0.7f); On(Mat.Brass, brass); Box(s, -0.23f, 0f, -0.2f, 0.23f, 0.115f, 0.2f, 0.01f); Box(s, -0.24f, 0f, -0.21f, 0.24f, 0.018f, 0.21f, 0.006f); On(Mat.Marble, Rgb(236, 226, 206)); Box(s, -0.235f, 0.115f, -0.2f, 0.235f, 0.132f, 0.212f, 0.004f);
+        // The drawer's front: a frame, scrolls, a lock
+        On(Mat.Brass, dark); Box(s, -0.2f, 0.028f, 0.1995f, 0.2f, 0.102f, 0.2015f); On(Mat.Brass, brass); foreach (var (a, b, c, d) in new[] { (-0.206f, 0.022f, 0.206f, 0.029f), (-0.206f, 0.101f, 0.206f, 0.108f), (-0.206f, 0.022f, -0.199f, 0.108f), (0.199f, 0.022f, 0.206f, 0.108f) }) Box(s, a, b, 0.2f, c, d, 0.2065f, 0.002f); foreach (int e in new[] { -1, 1 }) { Scroll(s.At(e * 0.06f, 0.065f, 0.203f), e, 0.13f); } Faced(s, 0f, 0.065f, 0.2f, 16, 0.02f, 0f, 0.02f, 0.006f, 0.013f, 0.009f, 0f, 0.0095f); On(Mat.Paint, Ink); Box(s, -0.0022f, 0.058f, 0.209f, 0.0022f, 0.071f, 0.2102f);
+        // The body, curved like a wave
+        float[] curve = [-0.135f, 0.132f, -0.128f, 0.175f, -0.1f, 0.215f, -0.062f, 0.25f, -0.034f, 0.295f, -0.022f, 0.35f, -0.016f, 0.40f, 0.02f, 0.42f, 0.1f, 0.42f, 0.16f, 0.395f, 0.185f, 0.33f, 0.19f, 0.132f]; var side = new Spot(s.P(0.205f, 0f, 0f), s.X, s.S); On(Mat.Brass, brass); Cut(side, V2(curve), 0f, 0f, -0.41f, 0.41f, 1f, true); foreach (int e in new[] { -1, 1 }) { m.Tube(Points(s, Enumerable.Range(0, curve.Length / 2).SelectMany(i => new[] { e * 0.207f, curve[2 * i + 1], -curve[2 * i] }).ToArray()), 0.0065f * s.S, 6, false, true); Scroll(new Spot(s.P(e * 0.2065f, 0.27f, -0.08f), s.X * e, s.S), 1f, 0.17f); Scroll(new Spot(s.P(e * 0.2065f, 0.27f, -0.08f), s.X * e, s.S), -1f, 0.17f); }
+        // Keys on stems, four rows up the curve
+        var uv = art.Print("keys"); for (int row = 0; row < 4; row++) for (int i = 0; i < 7; i++)
+        {
+            float z = 0.142f - row * 0.032f, y = 0.17f + row * 0.032f, x = -0.165f + i * 0.055f; var n = s.D(0f, 0.86f, 0.5f); var foot = s.P(x, y - 0.012f, z - 0.028f); var top = s.P(x, y + 0.012f, z); On(Mat.Brass, Chrome); m.Rod(foot, top, 0.0035f * s.S, 6); On(Mat.Brass, Gold); Turned(top, n, s.S, 14, 0.006f, 0f, 0.0165f, 0.001f, 0.0172f, 0.005f, 0.0155f, 0.0072f); On(art.Sheet("keys")); m.Split = 0f;
+            float cw = (uv.Z - uv.X) / 7f, chh = (uv.W - uv.Y) / 4f; var mid = new Vector2(uv.X + (i + 0.5f) * cw, uv.Y + (row + 0.5f) * chh); var r = s.X; var u = Vector3.Normalize(Vector3.Cross(r, n)); if (Vector3.Dot(u, s.Y) < 0f) u = -u; for (int k = 0; k < 12; k++) { float a = MathF.Tau * k / 12f, b = MathF.Tau * (k + 1) / 12f; Model.Corner C(float t, float q) => new(top + n * (0.0066f + 0.0012f * (1f - q)) * s.S + (r * MathF.Sin(t) + u * MathF.Cos(t)) * (0.0157f * q * s.S), n, mid + new Vector2(MathF.Sin(t) * cw * 0.48f * q, MathF.Cos(t) * chh * 0.48f * q)); m.Three(C(a, 0f), C(a, 1f), C(b, 1f), n); } m.Split = 1.4f;
+        }
+        // The window on top, between two little columns; a crown over it
+        On(Mat.Brass, brass); Box(s, -0.2f, 0.415f, -0.115f, 0.2f, 0.436f, 0.02f, 0.006f); Box(s, -0.19f, 0.436f, -0.1f, 0.19f, 0.545f, -0.02f, 0.004f); Box(s, -0.2f, 0.545f, -0.115f, 0.2f, 0.563f, 0.01f, 0.006f); On(Mat.Paint, Ink); Box(s, -0.165f, 0.444f, -0.021f, 0.165f, 0.538f, -0.018f); foreach (int e in new[] { -1, 1 }) { On(Mat.Brass, brass); Turned(s, e * 0.18f, 0.436f, -0.008f, 12, 0.014f, 0f, 0.014f, 0.008f, 0.009f, 0.014f, 0.0105f, 0.05f, 0.009f, 0.094f, 0.014f, 0.1f, 0.014f, 0.11f); } Print(s, "register", 0f, 0.491f, -0.016f, 0.075f, 1.15f, 0.29f); Print(new Spot(s.P(0f, 0f, 0f), -s.Z, s.S), "register", 0f, 0.491f, 0.102f, 0.075f, 1.15f, 0.29f); On(Mat.Glass); m.Split = 0f; m.Picture(s.P(-0.165f, 0.444f, -0.006f), s.X * (0.33f * s.S), s.Y * (0.094f * s.S), Vector4.Zero); m.Split = 1.4f;
+        On(Mat.Brass, brass); Cut(s, Curvy(4, -0.17f, 0f, -0.12f, 0.012f, -0.075f, 0.035f, -0.045f, 0.03f, 0f, 0.075f, 0.045f, 0.03f, 0.075f, 0.035f, 0.12f, 0.012f, 0.17f, 0f), 0f, 0.563f, -0.055f, 0.012f, 1f, true); foreach (int e in new[] { -1, 1 }) Scroll(s.At(e * 0.035f, 0.58f, -0.042f), e, 0.085f); On(Mat.Paint, Rgb(150, 14, 26, 1.8f)); Ball(s, 0f, 0.6f, -0.042f, 0.011f, 10, 7);
+        // The back, which is what customers see: a frame, scrolls to both sides of a star
+        { var b = new Spot(s.P(0f, 0f, -0.19f), -s.Z, s.S); On(Mat.Brass, dark); Box(b, -0.185f, 0.146f, 0f, 0.185f, 0.322f, 0.003f); On(Mat.Brass, brass); foreach (var (x0, y0, x1, y1) in new[] { (-0.194f, 0.138f, 0.194f, 0.15f), (-0.194f, 0.318f, 0.194f, 0.33f), (-0.194f, 0.138f, -0.182f, 0.33f), (0.182f, 0.138f, 0.194f, 0.33f) }) Box(b, x0, y0, 0f, x1, y1, 0.0095f, 0.003f); foreach (int e in new[] { -1, 1 }) { Scroll(b.At(e * 0.045f, 0.245f, 0.004f), e, 0.15f); Scroll(b.At(e * 0.045f, 0.225f, 0.004f).Roll(180f), -e, 0.15f); } Faced(b, 0f, 0.234f, 0.003f, 26, 0.05f, 0f, 0.05f, 0.004f, 0.044f, 0.0065f, 0.041f, 0.004f, 0f, 0.004f); var star = new Vector2[10]; for (int i = 0; i < 10; i++) { float a = MathF.PI * i / 5f, r = i % 2 == 0 ? 0.036f : 0.0155f; star[i] = new(MathF.Sin(a) * r, MathF.Cos(a) * r); } Cut(b, star, 0f, 0.234f, 0.004f, 0.006f); m.Split = 0f; for (int i = 0; i < 19; i++) m.Lathe(b.P(-0.189f + i * 0.021f, 0.121f, 0.0105f), b.Z, [new(0.0055f * s.S, 0f), new(0.004f * s.S, 0.0035f * s.S), new(0f, 0.005f * s.S)], 6); m.Split = 1.4f; }
+        // A row of beads, and the crank
+        On(Mat.Brass, brass); m.Split = 0f; for (int i = 0; i < 19; i++) m.Lathe(s.P(-0.189f + i * 0.021f, 0.426f, 0.02f), s.Z, [new(0.0062f * s.S, 0f), new(0.0045f * s.S, 0.004f * s.S), new(0f, 0.006f * s.S)], 6); m.Split = 1.4f; On(Mat.Brass, Chrome); Lying(s, 0.205f, 0.25f, -0.06f, 14, 0.026f, 0f, 0.026f, 0.012f, 0.014f, 0.02f, 0f, 0.021f); Bent(s, 0.0075f, 7, false, 3, 0.222f, 0.25f, -0.06f, 0.24f, 0.28f, -0.05f, 0.244f, 0.35f, -0.01f, 0.244f, 0.385f, 0.01f); On(Mat.Walnut, Rgb(92, 40, 24, 1.5f)); Lying(s, 0.236f, 0.39f, 0.012f, 12, 0f, 0f, 0.01f, 0.002f, 0.0135f, 0.02f, 0.012f, 0.05f, 0.007f, 0.066f, 0f, 0.068f);
+    }
+
+    /// <summary>A scroll of brass wire on something flat, l long, to one side.</summary>
+    protected void Scroll(Spot s, float side, float l)
+    {
+        var path = new List<Vector3>(); for (int i = 0; i <= 22; i++) { float t = i / 22f, a = t * MathF.Tau * 1.35f, r = 0.19f * (1f - 0.8f * t); path.Add(s.P(side * l * (0.75f - r * MathF.Sin(a) * 0.9f - 0.12f), l * (0.02f - r * MathF.Cos(a)), 0.001f)); } path.Insert(0, s.P(side * l * 0.3f, l * -0.12f, 0.001f)); path.Insert(0, s.P(side * l * 0.05f, l * 0.05f, 0.001f)); m.Tube(path, l * 0.021f * s.S, 5, false, true);
+        var back = new List<Vector3>(); for (int i = 0; i <= 12; i++) { float t = i / 12f, a = t * MathF.Tau * 1.1f, r = 0.11f * (1f - 0.75f * t); back.Add(s.P(side * l * (0.38f + r * MathF.Sin(a)), l * (0.12f + r * MathF.Cos(a) - 0.02f), 0.001f)); } back.Insert(0, s.P(side * l * 0.2f, l * -0.07f, 0.001f)); m.Tube(back, l * 0.017f * s.S, 5, false, true);
+    }
+}

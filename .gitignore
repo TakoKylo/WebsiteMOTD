@@ -16,3 +16,21 @@ obj/
 # bloat the repo (~5MB) and pin a stale version. End users run the script
 # post-clone to pull the latest release.
 native/x64/extensions/
+
+# tools/cinema: what the programs make, and the pictures and recordings they start from (its README says where to get them)
+tools/cinema/sources/
+tools/cinema/out/
+tools/cinema/sounds/sources/
+tools/cinema/sounds/out/
+tools/cinema/unity/Build/
+tools/cinema/unity/Library/
+tools/cinema/unity/Logs/
+tools/cinema/unity/Temp/
+tools/cinema/unity/UserSettings/
+tools/cinema/unity/Assets/Palace/Made*
+tools/cinema/unity/Assets/Palace/Sounds*
+tools/cinema/unity/Assets/Palace/Textures*
+
+# tools/browser: Microsoft's SDK, which the build fetches, and what it makes
+tools/browser/packages/
+tools/browser/out/

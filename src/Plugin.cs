@@ -25,21 +25,12 @@ namespace WebsiteMOTD
         /// item even if its queue position has shifted in between.
         /// </summary>
         public long Id;
-
-        /// <summary>
-        /// Server-broadcast: seconds elapsed since this item started playing as
-        /// the current video. Filled at serialization time; on clients, written
-        /// during state parse so the initial-load path can seek to the right
-        /// position (mid-join sync). Only meaningful for the "cur" item, and
-        /// only at the moment the broadcast was emitted.
-        /// </summary>
-        public float StartOffsetSec;
     }
 
     public class Plugin : IPuckPlugin
     {
         public static string MOD_NAME = "WebsiteMOTD";
-        public static string MOD_VERSION = "1.1.6";
+        public static string MOD_VERSION = "1.3.0";
 
         private Harmony _harmony;
 
@@ -59,31 +50,17 @@ namespace WebsiteMOTD
         // Clients receive periodic broadcasts and cache the same list for UI display.
         private static readonly List<QueueItem> _queue = new List<QueueItem>();
         private static QueueItem _current;
-        private static string _lastLoadedWorldUrl; // prevents reloading on every state broadcast
         private static long _nextItemId;           // server-side monotonic source for QueueItem.Id
-        // unscaledTimeAsDouble — *not* float. After ~24-48 h of process uptime the
-        // float form loses sub-second precision, breaking the ended-debounce gate
-        // and the per-client add cooldown on long-running dedicated servers.
-        private static double _lastAdvanceTimeUT;  // last ServerPlayNext — debounces "ended"
-        // Time.unscaledTimeAsDouble when _current became active. Used to broadcast an
-        // elapsed offset so mid-join clients can seek into the video where it is
-        // actually playing, instead of starting from 0:00. Reset on every queue
-        // advance (and the very first ServerAddItem). Server-only.
-        private static double _currentStartedAtUT;
 
         // ─── Server-side queue limits (defensive against spam/DoS) ─────
         private const int MaxQueueLength = 50;          // total items across all players
         private const int MaxPerPlayer = 5;             // including the currently-playing one
         private const int MaxUrlLength = 2000;          // characters
         private const float AddCooldownSeconds = 1f;    // per-client add throttle
-        // "Ended" debounce: a single video end fires multiple "ended" messages across
-        // peers (overlay + world-screen + every remote client). All arrive within ~2s
-        // of each other. Any non-ended advance (vote-skip, owner-veto, etc.) resets
-        // this timer too, so we never accidentally skip two videos for one event.
-        private const float EndedDebounceSeconds = 3f;
 
-        // Per-client add cooldown timestamps (server-only). Double-precision for
-        // long-running dedicated servers — see _lastAdvanceTimeUT comment.
+        // Per-client add cooldown timestamps (server-only). unscaledTimeAsDouble — *not*
+        // float: after ~24-48 h of process uptime the float form loses sub-second
+        // precision on long-running dedicated servers.
         private static readonly Dictionary<ulong, double> _lastAddTimeUT = new Dictionary<ulong, double>();
 
         // Per-client throttle for the cheaper non-add actions (vote/remove/veto/ended).
@@ -126,8 +103,11 @@ namespace WebsiteMOTD
         // empty (pre-sync, or against an older server that doesn't send the list).
         private static List<string> _browseLinks = ServerConfig.DefaultBrowseLinks();
 
-        /// <summary>Whether the server allows the queue system (readable by UI).</summary>
-        public static bool IsQueueEnabled => _serverQueueEnabled;
+        /// <summary>
+        /// Whether the server allows the queue system (readable by UI). The cinema's screen
+        /// shows the queue, so there it is always on, whatever the server's settings say.
+        /// </summary>
+        public static bool IsQueueEnabled => _serverQueueEnabled || Cinema.IsOn;
 
         /// <summary>Browse-row buttons ("Name|URL", server-defined, synced). Never empty.</summary>
         public static IReadOnlyList<string> BrowseLinks =>
@@ -141,6 +121,9 @@ namespace WebsiteMOTD
 
         /// <summary>Fires whenever the queue state changes (client or server).</summary>
         public static event Action OnQueueChanged;
+
+        /// <summary>Something has become known about an item: how it is called, or how long it goes on.</summary>
+        internal static void QueueHasNews() => OnQueueChanged?.Invoke();
 
         private static bool _isSetup = false;
 
@@ -200,10 +183,6 @@ namespace WebsiteMOTD
         // safety net). Lives as long as the plugin is enabled; self-checks
         // IsServer each Update so it's a no-op on pure clients.
         private static MOTDServerTicker _serverTicker;
-        // Wall-clock-ish next-fire times. Doubles so they don't lose precision
-        // on long-running dedicated servers (same reason _lastAdvanceTimeUT is
-        // a double — Time.unscaledTime as float degrades past ~24-48 h uptime).
-        private const float ServerTickIntervalSec = 8f;
 
         private void Setup()
         {
@@ -238,9 +217,8 @@ namespace WebsiteMOTD
                 MOTDUI.EnsureSettingsLoaded();
                 // Ctrl+F2 toggles the overlay. Spawn the poller on clients only —
                 // dedicated servers don't render UI. The poller itself is
-                // cross-platform; on Linux pressing it routes through MOTDUI.Show
-                // which falls back to the Steam overlay rather than touching the
-                // Windows-only WebView native plugin.
+                // cross-platform; on Linux pressing it brings up the queue without
+                // touching the Windows-only WebView native plugin.
                 MOTDUI.EnableHotkeys();
 
                 // If OpenWorldPracticeMod is loaded, hand it a button that opens
@@ -251,6 +229,8 @@ namespace WebsiteMOTD
                 // call no-ops cleanly when OWP isn't loaded.
                 OWPUIBridge.TryRegisterWelcomeButton(() => MOTDUI.Show(MOTD_URL));
             }
+
+            Cinema.Start();
 
             TrySetupNetwork();
         }
@@ -276,7 +256,11 @@ namespace WebsiteMOTD
             nm.OnClientDisconnectCallback   += _activeInstance.OnClientDisconnected;
 
             if (nm.IsConnectedClient || nm.IsServer)
+            {
                 _activeInstance.InitializeMessaging();
+                // Switched on in the middle of a game: the server greets only those who connect.
+                if (!nm.IsServer) Cinema.AskWhatIsOn();
+            }
 
             // Ticker drives the drift-heartbeat broadcast and the per-item
             // max-duration safety net. Cheap to keep running on clients (it
@@ -335,6 +319,10 @@ namespace WebsiteMOTD
 
         private void Teardown()
         {
+            // First, while the network and the queue are still there: a running cinema
+            // goes back to hockey.
+            Cinema.Stop();
+
             _isSetup = false;
             _networkSetupDone = false;
             _messagingInitialized = false;
@@ -342,10 +330,8 @@ namespace WebsiteMOTD
             DestroyServerTicker();
             _queue.Clear();
             _current = null;
-            _lastLoadedWorldUrl = null;
+            QueueSync.Reset();
             _nextItemId = 0;
-            _lastAdvanceTimeUT = 0f;
-            _currentStartedAtUT = 0f;
             _lastAddTimeUT.Clear();
             _lastActionTimeUT.Clear();
             _serverScreensEnabled = true;
@@ -408,6 +394,7 @@ namespace WebsiteMOTD
                 // so SendMOTDToClient reflects the loaded url/flags.
                 ApplyHostServerConfigOnce();
                 SendMOTDToClient(clientId);
+                Cinema.ServerGreet(clientId);
                 // Send current queue state to the newcomer
                 ServerSendQueueState(clientId);
             }
@@ -443,6 +430,7 @@ namespace WebsiteMOTD
             _browseLinks          = ServerConfig.BrowseLinks;
             if (!string.IsNullOrWhiteSpace(ServerConfig.MotdUrl))
                 MOTD_URL = ServerConfig.MotdUrl;
+            Cinema.Offer(ServerConfig.CinemaEnabled);
             Log("Listen host applied ServerMOTD.json (screens=" + _serverScreensEnabled
                 + ", queue=" + _serverQueueEnabled
                 + ", browse_links=" + (_browseLinks?.Count ?? 0)
@@ -466,6 +454,8 @@ namespace WebsiteMOTD
                 // get blocked by their previous session's timestamps.
                 _lastAddTimeUT.Remove(clientId);
                 _lastActionTimeUT.Remove(clientId);
+                Cinema.ServerForget(clientId);
+                QueueSync.ServerForget(clientId);
 
                 // Remove their queued items
                 for (int i = _queue.Count - 1; i >= 0; i--)
@@ -502,17 +492,16 @@ namespace WebsiteMOTD
                 _messagingInitialized = false;
                 _queue.Clear();
                 _current = null;
-                _lastLoadedWorldUrl = null;
+                QueueSync.Reset();
+                Cinema.Disconnected();
                 OnQueueChanged?.Invoke();
 
                 if (!IsHeadless())
                 {
                     MOTDUI.Hide();
-                    // Hand the OpenWorld theatre back to OWP's showcase video
-                    // — we're no longer receiving queue state, so holding the
-                    // claim would just leave the theatre stuck on the last
-                    // frame of whatever was playing when we dropped.
-                    MOTDWorldScreen.ReleaseTheatreClaim();
+                    // Hands the OpenWorld theatre back to OWP's showcase video, too.
+                    // Whatever was playing would go on in the menu.
+                    MOTDWorldScreen.DestroyScreens();
                 }
             }
         }
@@ -556,7 +545,7 @@ namespace WebsiteMOTD
             // servers they keep the class-level true defaults.
             byte flags = 0;
             if (_serverScreensEnabled) flags |= 0x01;
-            if (_serverQueueEnabled)   flags |= 0x02;
+            if (IsQueueEnabled)        flags |= 0x02;
 
             byte[] urlBytes = Encoding.UTF8.GetBytes(MOTD_URL);
             int size = sizeof(uint) + urlBytes.Length + 1;
@@ -657,7 +646,7 @@ namespace WebsiteMOTD
             // /q chat commands and the queue-panel button would silently no-op. Chat
             // is the universal fallback since the panel itself is hidden when the
             // server has the queue off.
-            if (!_serverQueueEnabled)
+            if (!IsQueueEnabled)
             {
                 if (!IsHeadless())
                 {
@@ -849,57 +838,21 @@ namespace WebsiteMOTD
         }
 
         /// <summary>
-        /// Called when the local client's WebView detects that the current video ended.
-        /// <paramref name="reportedItemId"/> is the queue item id the page was bound to
-        /// at load time (see __motdItemId injection). Server validates the id matches
-        /// _current.Id before advancing — so a stale "ended" message from a video that
-        /// was already skipped past can't double-advance the queue, AND a random video
-        /// in the overlay (id=0) doesn't affect the queue at all.
+        /// Server: the players have reported that an item is over, or, with a reason, that nobody
+        /// can see it. See <see cref="QueueSync"/>.
         /// </summary>
-        public static void VideoEnded(long reportedItemId)
+        internal static void ServerSkip(long itemId, string why)
         {
-            if (reportedItemId == 0) return; // not a queue item — drop locally too
-
-            var nm = NetworkManager.Singleton;
-            if (nm?.CustomMessagingManager == null) return;
-            if (nm.IsServer)
-                ServerTryAdvanceForEnded(reportedItemId);
-            else
-                SendScreenMsg("ended:" + reportedItemId);
-        }
-
-        /// <summary>
-        /// Server-side gate for ended-driven advances. Two layers of dedupe:
-        ///   • Id match — the message reports which item the video belonged to;
-        ///     if it's not the active _current, it's a stale event from a past
-        ///     item that we've already advanced past. Drop.
-        ///   • Time debounce — multiple peers report ended for the SAME video
-        ///     within a couple seconds of each other; the time gate coalesces
-        ///     them into a single ServerPlayNext call.
-        /// Returns whether the queue advanced.
-        /// </summary>
-        private static bool ServerTryAdvanceForEnded(long reportedItemId)
-        {
-            if (_current == null) return false;
-            if (_current.Id != reportedItemId)
-            {
-                // Stale: this "ended" is for an item we already moved past.
-                return false;
-            }
-            double elapsed = Time.unscaledTimeAsDouble - _lastAdvanceTimeUT;
-            if (elapsed < EndedDebounceSeconds)
-            {
-                // Same video, multiple peers reporting — coalesce.
-                return false;
-            }
-            Log("Video ended (id=" + _current.Id + ") — advancing queue.");
+            if (_current == null || _current.Id != itemId) return;
+            Log("Item " + itemId + (why == null ? " is over." : " can't be shown (" + why + ")."));
+            if (why != null)
+                SendQueueError(_current.ClientId, (QueueTitles.Of(_current.Url) ?? _current.Url) + " was skipped: " + QueueSync.Explain(why) + ".");
             ServerPlayNext();
-            return true;
         }
 
         // ─── Screen message transport ───────────────────────────────
 
-        private static void SendScreenMsg(string msg)
+        internal static void SendScreenMsg(string msg)
         {
             var nm = NetworkManager.Singleton;
             if (nm?.CustomMessagingManager == null) return;
@@ -922,10 +875,10 @@ namespace WebsiteMOTD
             }
         }
 
-        private static void BroadcastScreenMsg(string msg)
+        internal static void BroadcastScreenMsg(string msg)
         {
             var nm = NetworkManager.Singleton;
-            if (nm?.CustomMessagingManager == null) return;
+            if (nm?.CustomMessagingManager == null || !nm.IsServer) return;
 
             byte[] msgBytes = Encoding.UTF8.GetBytes(msg);
             ulong localId = nm.LocalClientId;
@@ -941,7 +894,7 @@ namespace WebsiteMOTD
             }
         }
 
-        private static void SendScreenMsgTo(ulong clientId, string msg)
+        internal static void SendScreenMsgTo(ulong clientId, string msg)
         {
             var nm = NetworkManager.Singleton;
             if (nm?.CustomMessagingManager == null) return;
@@ -1004,7 +957,8 @@ namespace WebsiteMOTD
                     // to surface their err: feedback to legitimate users.
                     if ((msg.StartsWith("vote:") || msg.StartsWith("veto:")
                          || msg.StartsWith("remove:") || msg.StartsWith("ended:")
-                         || msg.StartsWith("fskip:"))
+                         || msg.StartsWith("fskip:")
+                         || msg.StartsWith(Cinema.Prefix + "sit") || msg.StartsWith(Cinema.Prefix + "ask"))
                         && !ServerAllowAction(senderClientId))
                         return;
 
@@ -1058,19 +1012,16 @@ namespace WebsiteMOTD
                         if (long.TryParse(msg.Substring(6), out long fskipId))
                             ServerAdminForceSkip(senderClientId, fskipId);
                     }
-                    else if (msg.StartsWith("ended:"))
-                    {
-                        if (long.TryParse(msg.Substring(6), out long endedId)
-                            && ServerTryAdvanceForEnded(endedId))
-                        {
-                            Log("Client " + senderClientId + " reported video ended (id=" + endedId + ").");
-                        }
-                    }
                     else if (msg.StartsWith("remove:"))
                     {
                         if (long.TryParse(msg.Substring(7), out long itemId))
                             ServerRemoveItem(senderClientId, itemId);
                     }
+                    else if (msg.StartsWith(Cinema.Prefix))
+                    {
+                        Cinema.FromClient(senderClientId, msg.Substring(Cinema.Prefix.Length));
+                    }
+                    else QueueSync.FromClient(senderClientId, msg);
                 }
                 else
                 {
@@ -1083,16 +1034,15 @@ namespace WebsiteMOTD
                     }
                     else if (msg.StartsWith("tick:"))
                     {
-                        // tick:<itemId>:<elapsedSec> — heartbeat for drift sync.
-                        // The world screen consults its WebView's actual playback
-                        // position and seeks forward if the gap exceeds threshold.
+                        // tick:<itemId>:<elapsedSec> — the clock of servers that have no
+                        // better one, see QueueSync.
                         string body = msg.Substring(5);
                         int colon = body.IndexOf(':');
                         if (colon > 0
                             && long.TryParse(body.Substring(0, colon), out long tickId)
                             && int.TryParse(body.Substring(colon + 1), out int tickElapsedSec))
                         {
-                            MOTDWorldScreen.HandleServerTick(tickId, tickElapsedSec);
+                            QueueSync.HearTick(tickId, tickElapsedSec);
                         }
                     }
                     else if (msg.StartsWith("votes:"))
@@ -1124,6 +1074,11 @@ namespace WebsiteMOTD
                         LocalChat(err);
                         MOTDUI.ShowQueueError(err);
                     }
+                    else if (msg.StartsWith(Cinema.Prefix))
+                    {
+                        Cinema.FromServer(msg.Substring(Cinema.Prefix.Length));
+                    }
+                    else QueueSync.FromServer(msg);
                 }
             }
             catch (Exception ex)
@@ -1164,9 +1119,10 @@ namespace WebsiteMOTD
 
         private static void ServerAddItem(ulong clientId, string username, string url)
         {
-            // Source-of-truth for whether the queue is enabled is _serverQueueEnabled;
-            // see SendMOTDToClient for why we don't read ServerConfig directly here.
-            if (!_serverQueueEnabled)
+            // Source-of-truth for whether the queue is enabled is _serverQueueEnabled
+            // (and the cinema); see SendMOTDToClient for why we don't read ServerConfig
+            // directly here.
+            if (!IsQueueEnabled)
             {
                 SendQueueError(clientId, "The server has the queue disabled.");
                 return;
@@ -1236,7 +1192,7 @@ namespace WebsiteMOTD
             if (_current == null)
             {
                 _current = item;
-                _currentStartedAtUT = Time.unscaledTimeAsDouble;
+                QueueSync.ServerPuts(item.Id);
                 Log("Now playing (id=" + item.Id + "): " + username + " → " + url);
                 LoadCurrentOnWorldScreens();
             }
@@ -1349,15 +1305,6 @@ namespace WebsiteMOTD
 
         private static void ServerPlayNext()
         {
-            // Every advance bumps the debounce timer so late "ended" signals for the
-            // outgoing video can't accidentally skip the new one too. See
-            // ServerTryAdvanceForEnded for the dedupe gate.
-            _lastAdvanceTimeUT = Time.unscaledTimeAsDouble;
-            // Reset the mid-join start clock too — the next broadcast will report
-            // ~0s elapsed, so a player joining right now starts the new video from
-            // the beginning rather than seeking based on the previous item's clock.
-            _currentStartedAtUT = Time.unscaledTimeAsDouble;
-
             if (_queue.Count == 0)
             {
                 _current = null;
@@ -1369,6 +1316,23 @@ namespace WebsiteMOTD
                 _queue.RemoveAt(0);
                 Log("Now playing (id=" + _current.Id + "): " + _current.Username + " → " + _current.Url);
             }
+            QueueSync.ServerPuts(_current?.Id ?? 0);
+            LoadCurrentOnWorldScreens();
+            ServerBroadcastQueueState();
+        }
+
+        /// <summary>
+        /// Server: the cinema has opened or closed. While it is open it brings the queue with it,
+        /// so on a server without one the queue ends together with the cinema.
+        /// </summary>
+        internal static void CinemaTurned()
+        {
+            if (!IsQueueEnabled)
+            {
+                _queue.Clear();
+                _current = null;
+                QueueSync.ServerPuts(0);
+            }
             LoadCurrentOnWorldScreens();
             ServerBroadcastQueueState();
         }
@@ -1377,31 +1341,41 @@ namespace WebsiteMOTD
         /// Re-evaluate the local client's in-world screens/theatre. Public so the UI
         /// can apply an opt-out change immediately: opting out tears everything down,
         /// opening a site respawns it on the next call.
+        /// <paramref name="overlayFollows"/>: false leaves the page in the browser overlay alone.
         /// </summary>
-        internal static void RefreshWorldScreens() => LoadCurrentOnWorldScreens();
+        internal static void RefreshWorldScreens(bool overlayFollows = true) => LoadCurrentOnWorldScreens(overlayFollows);
 
-        private static void LoadCurrentOnWorldScreens()
+        private static void LoadCurrentOnWorldScreens(bool overlayFollows = true)
         {
             // Dedicated servers have no renderer — skip entirely
             if (IsHeadless()) return;
+            if (_current == null || Cinema.IsOn) MOTDUI.NothingToWatch();
 
             // Opted-out players get no in-world web content at all —
             // no rink screens, no OpenWorld theatre claim, no queued videos. Tear down
-            // anything already spawned and bail. Resetting _lastLoadedWorldUrl forces a
-            // fresh load if they later opt back in by opening a site.
+            // anything already spawned and bail.
             // No in-world web content when the player opted out OR the WebView is
             // gated off (crash safe-mode / missing runtime / kill switch). Both tear
             // down anything already spawned — the theatre claim is released too, so a
             // safe-mode client hands OWP's screen back instead of leaving it black.
-            if (MOTDUI.IsOptedOut || !WebViewGate.Allowed)
+            // The same in the cinema for those who switched its screen off: its own
+            // slides need no browser.
+            if (MOTDUI.IsOptedOut || !WebViewGate.Allowed || Cinema.IsOn && !MOTDUI.CinemaScreensEnabled)
             {
-                if (MOTDWorldScreen.IsActive)
-                {
-                    MOTDWorldScreen.DestroyScreens();
-                    _lastLoadedWorldUrl = null;
-                }
+                if (MOTDWorldScreen.IsActive) MOTDWorldScreen.DestroyScreens();
                 return;
             }
+
+            // The cinema has the one screen, and it shows the queue. With nothing queued it
+            // has slides of its own, so the browser rests.
+            if (Cinema.IsOn)
+            {
+                MOTDWorldScreen.EnterCinema();
+                if (_current == null) ScreenPage.Rest();
+                else LoadOnWorldScreens(_current.Url);
+                return;
+            }
+            MOTDWorldScreen.LeaveCinema();
 
             // Theatre claim policy: ONLY hold the OpenWorld theatre while we
             // have actual queue content to display. The A/B level screens fall
@@ -1414,11 +1388,15 @@ namespace WebsiteMOTD
             // Transition into a queue item → claim. Transition out (queue
             // empties, last video ended) → release so OWP's StartDefaultVideo
             // path resumes. Re-claim happens automatically on the next add.
+            //
+            // The player's switch for cinema screens comes first. With it off the
+            // theatre stays OWP's, while the video goes on at the rink.
             bool hasQueueContent = _current != null;
-            if (hasQueueContent)
+            bool forTheatre = hasQueueContent && MOTDUI.CinemaScreensEnabled;
+            if (forTheatre)
                 MOTDWorldScreen.EnsureTheatreClaim();
             else
-                MOTDWorldScreen.ReleaseTheatreClaim();
+                MOTDWorldScreen.ReleaseTheatreClaim(keepsPlaying: hasQueueContent && _serverScreensEnabled);
 
             bool hasTheatre = MOTDWorldScreen.HasTheatreScreen;
 
@@ -1428,11 +1406,16 @@ namespace WebsiteMOTD
                 // the idle MOTD-URL and the active queue-item case.
                 MOTDWorldScreen.SpawnScreens();
             }
-            else if (hasQueueContent && (hasTheatre || TheatreVideoScreenBridge.ApiPresent))
+            else if (hasQueueContent && MOTDUI.IsWatching)
+            {
+                // The one place to see it is the overlay.
+                MOTDWorldScreen.EnsureDriver();
+            }
+            else if (forTheatre && (hasTheatre || TheatreVideoScreenBridge.ApiPresent))
             {
                 // Server disabled level screens AND we have content to push.
-                // Spawn a headless driver so:
-                //   1. The WebView is ready to pump content to the theatre.
+                // Spawn the driver without them so:
+                //   1. The page is there for the theatre.
                 //   2. The driver's per-frame Update keeps polling the OWP
                 //      bridge for a claim. OWP doesn't fire ClaimChanged on
                 //      its FIRST attach when there's no surviving claim
@@ -1444,39 +1427,30 @@ namespace WebsiteMOTD
             else
             {
                 // No regular screens AND (no queue content OR no OWP) —
-                // nothing to do; let OWP keep its showcase running.
+                // nothing to do; let OWP keep its showcase running. A film from the
+                // cinema or the overlay, or from a theatre that has just been switched off,
+                // has nowhere left to be shown, and would go on being heard.
+                if (MOTDWorldScreen.IsActive) MOTDWorldScreen.DestroyScreens();
                 return;
             }
 
-            string url = _current != null ? _current.Url : MOTD_URL;
+            LoadOnWorldScreens(_current != null ? _current.Url : MOTD_URL, overlayFollows);
+        }
+
+        private static void LoadOnWorldScreens(string url, bool overlayFollows = true)
+        {
+            long worldItemId = _current != null ? _current.Id : 0;
 
             // Only reload if the URL actually changed — otherwise every queue
-            // broadcast (e.g. vote toggles) would restart the current video.
-            if (url == _lastLoadedWorldUrl) return;
-            string prevWorldUrl = _lastLoadedWorldUrl;
-            _lastLoadedWorldUrl = url;
-            long worldItemId = _current != null ? _current.Id : 0;
-            // Apply the server's elapsed-time hint on the load that actually
-            // navigates. Returning broadcasts for the same URL short-circuit
-            // above, so each client only ever seeks once per item — first time
-            // they see this URL as current, which is the mid-join case.
-            int startOffsetSec = _current != null ? Mathf.Max(0, Mathf.FloorToInt(_current.StartOffsetSec)) : 0;
-            MOTDWorldScreen.LoadOnAllScreens(url, worldItemId, startOffsetSec);
+            // broadcast (e.g. vote toggles) would restart the current video. The
+            // same video queued twice in a row is another item, and starts again.
+            if (ScreenPage.Shows(url, worldItemId)) return;
+            ScreenPage.Load(url, worldItemId);
 
-            // Also navigate the overlay WebView, but ONLY if the user is currently
-            // viewing the page that the world screens were just showing (or has
-            // nothing loaded yet). Otherwise an active browse gets yanked back to
-            // the queue URL every time someone votes or a video advances.
-            //
-            // Pass the queue item id so the overlay binds videoEnded events to this
-            // specific item. Without that, any random video the player browses
-            // ending could advance the queue, and stale "ended" messages from past
-            // items could double-skip.
-            if (MOTDUI.IsVisible && MOTDUI.ShouldFollowWorldScreen(prevWorldUrl))
-            {
-                long itemId = _current != null ? _current.Id : 0;
-                MOTDUI.NavigateTo(url, addToHistory: false, queueItemId: itemId, startOffsetSec: startOffsetSec);
-            }
+            // Whoever has the browser open and isn't looking at something else gets to
+            // see it there as well. Not in the cinema: the film is on the big screen
+            // there, behind a curtain that is still shut.
+            if (overlayFollows && _current != null && !Cinema.IsOn) MOTDUI.ScreensHaveNews();
         }
 
         private static void ServerBroadcastQueueState()
@@ -1491,36 +1465,32 @@ namespace WebsiteMOTD
             OnQueueChanged?.Invoke();
         }
 
-        private static void ServerSendQueueState(ulong targetClient)
+        internal static void ServerSendQueueState(ulong targetClient)
         {
             string serialized = SerializeQueueState();
             SendScreenMsgTo(targetClient, "state:" + serialized);
         }
 
         /// <summary>
-        /// Lightweight periodic heartbeat used by the drift-correction path.
-        /// Carries only the current item id and elapsed seconds since it started
-        /// playing — clients use this to detect when their WebView playback has
-        /// fallen behind the server's authoritative clock and seek forward.
-        /// Cheaper than re-broadcasting the full queue state every few seconds.
+        /// Every few seconds: how far on the current item is. The "tick:" is for players
+        /// with an older version of the mod, see <see cref="QueueSync"/>.
         /// </summary>
         internal static void ServerSendTick()
         {
             if (_current == null) return;
             var nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer) return;
-            int elapsedSec = (int)System.Math.Max(0d, Time.unscaledTimeAsDouble - _currentStartedAtUT);
-            BroadcastScreenMsg("tick:" + _current.Id + ":" + elapsedSec);
+            BroadcastScreenMsg("tick:" + _current.Id + ":" + (int)QueueSync.ServerElapsed);
+            QueueSync.ServerSendClock();
         }
 
         /// <summary>
         /// Server-side safety net: if the current item has been "playing" longer
         /// than ServerConfig.MaxItemSeconds, force-advance. Dedicated servers can't
         /// observe video ends themselves (no WebView, no graphics) so they depend
-        /// on clients reporting "ended" — and if every client has disconnected,
-        /// crashed, or had its ad-block JS misfire, the queue would otherwise
-        /// stall on that item forever. Set max_item_seconds to 0 in ServerMOTD.json
-        /// to disable.
+        /// on clients reporting "ended" — and if every client has disconnected or
+        /// crashed, the queue would otherwise stall on that item forever. Set
+        /// max_item_seconds to 0 in ServerMOTD.json to disable.
         /// </summary>
         internal static void ServerCheckItemDeadline()
         {
@@ -1529,7 +1499,7 @@ namespace WebsiteMOTD
             if (nm == null || !nm.IsServer) return;
             int maxSec = ServerConfig.MaxItemSeconds;
             if (maxSec <= 0) return;
-            if (Time.unscaledTimeAsDouble - _currentStartedAtUT < maxSec) return;
+            if (QueueSync.ServerElapsed < maxSec) return;
             Log("Item " + _current.Id + " exceeded max duration (" + maxSec + "s) — auto-advancing.");
             ServerPlayNext();
         }
@@ -1560,7 +1530,7 @@ namespace WebsiteMOTD
         // ─── Queue state serialization ──────────────────────────────
         //
         // Format (line-delimited):
-        //   sv|b64(motd_url)|flagsByte
+        //   sv|b64(motd_url)|flagsByte|b64(browse links)|QueueSync.Mark
         //   cur|clientId|username|url|voter1,voter2,...|id|elapsedSec
         //   qu|clientId|username|url|id
         //   qu|clientId|username|url|id
@@ -1588,12 +1558,14 @@ namespace WebsiteMOTD
             // clients aligned on the URL/flags without a separate message.
             byte flags = 0;
             if (_serverScreensEnabled) flags |= 0x01;
-            if (_serverQueueEnabled)   flags |= 0x02;
+            if (IsQueueEnabled)        flags |= 0x02;
             // 4th field: b64(JSON) of the browse-row links. b64 keeps the inner
             // JSON's pipes/newlines from colliding with the line/field delimiters.
             string linksJson = JsonUtility.ToJson(new BrowseLinksWrapper { links = _browseLinks ?? new List<string>() });
+            // 5th field: that this server has a clock which starts when the players are
+            // ready. The elapsed time below is 0 until then.
             sb.Append("sv|").Append(B64(MOTD_URL ?? "")).Append('|').Append(flags)
-              .Append('|').Append(B64(linksJson)).Append('\n');
+              .Append('|').Append(B64(linksJson)).Append('|').Append(QueueSync.Mark).Append('\n');
 
             if (_current != null)
             {
@@ -1605,8 +1577,7 @@ namespace WebsiteMOTD
                     if (i > 0) sb.Append(',');
                     sb.Append(_current.VoteSkippers[i]);
                 }
-                int elapsedSec = (int)System.Math.Max(0d, Time.unscaledTimeAsDouble - _currentStartedAtUT);
-                sb.Append('|').Append(_current.Id).Append('|').Append(elapsedSec).Append('\n');
+                sb.Append('|').Append(_current.Id).Append('|').Append((int)QueueSync.ServerElapsed).Append('\n');
             }
             foreach (var item in _queue)
             {
@@ -1623,6 +1594,8 @@ namespace WebsiteMOTD
             _queue.Clear();
             _current = null;
             if (string.IsNullOrEmpty(data)) return;
+            bool hasClock = false;
+            int elapsed = 0;
 
             foreach (string line in data.Split('\n'))
             {
@@ -1664,6 +1637,7 @@ namespace WebsiteMOTD
                             }
                             catch (Exception ex) { LogError("Parse browse_links failed: " + ex.Message); }
                         }
+                        hasClock = parts.Length >= 5 && int.TryParse(parts[4], out int mark) && mark >= QueueSync.Mark;
                     }
                     continue;
                 }
@@ -1690,9 +1664,9 @@ namespace WebsiteMOTD
                     if (parts.Length >= 6 && long.TryParse(parts[5], out long id))
                         item.Id = id;
                     // Optional trailing field added later; older servers omit it
-                    // and we just leave StartOffsetSec at 0 (= start from beginning).
+                    // and we just take it that the item begins now.
                     if (parts.Length >= 7 && int.TryParse(parts[6], out int elapsedSec))
-                        item.StartOffsetSec = elapsedSec;
+                        elapsed = elapsedSec;
                     _current = item;
                 }
                 else if (kind == "qu")
@@ -1708,6 +1682,7 @@ namespace WebsiteMOTD
                     _queue.Add(item);
                 }
             }
+            QueueSync.HearState(hasClock, _current?.Id ?? 0, elapsed);
         }
 
         private static string B64(string s)
@@ -1941,7 +1916,7 @@ namespace WebsiteMOTD
                 if (string.IsNullOrEmpty(arg))
                 {
                     // No arg: just open the queue UI so they can see / manage it.
-                    MOTDUI.Show(Plugin.MOTD_URL);
+                    MOTDUI.ShowQueue();
                 }
                 else
                 {
@@ -1996,14 +1971,15 @@ namespace WebsiteMOTD
 
     /// <summary>
     /// Server-side periodic pump:
+    ///   • Per-frame: <see cref="QueueSync.ServerTick"/> — starts the clock of the current
+    ///     item once the players have it, and goes on to the next one after it.
     ///   • Per-frame: <see cref="Plugin.ServerCheckItemDeadline"/> — force-advances
     ///     items that have outlived <c>max_item_seconds</c>. Defends against the
     ///     dedicated-server-has-no-WebView case where the server depends entirely
     ///     on clients reporting "ended" — if zero clients are connected (or all
     ///     are blocking the URL), the queue would otherwise stall forever.
-    ///   • Every <see cref="Plugin.ServerTickIntervalSec"/>: broadcasts a lightweight
-    ///     <c>tick:</c> with the current item's elapsed time so clients can detect
-    ///     and correct playback drift without restarting the video.
+    ///   • Every few seconds: <see cref="Plugin.ServerSendTick"/> — how far on it is, so
+    ///     that players who have fallen behind notice.
     /// Self-checks <c>IsServer</c> each frame so it's a free no-op on pure clients.
     /// </summary>
     internal class MOTDServerTicker : MonoBehaviour
@@ -2022,12 +1998,13 @@ namespace WebsiteMOTD
                 // the first successful apply.
                 Plugin.ApplyHostServerConfigOnce();
 
+                QueueSync.ServerTick();
                 Plugin.ServerCheckItemDeadline();
 
                 double now = Time.unscaledTimeAsDouble;
                 if (now >= _nextTickUT)
                 {
-                    _nextTickUT = now + 8.0; // mirrors Plugin.ServerTickIntervalSec
+                    _nextTickUT = now + 8.0;
                     Plugin.ServerSendTick();
                 }
             }

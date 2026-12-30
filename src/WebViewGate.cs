@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using Microsoft.Win32;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace WebsiteMOTD
 {
@@ -12,18 +11,19 @@ namespace WebsiteMOTD
     /// Single decision point for whether the native WebView2 plugin may be used
     /// this session, and the crash-recovery machinery behind it.
     ///
-    /// A hard native crash inside WebView.dll (access violation, GPU-driver fault,
-    /// WebView2 broker crash) kills the whole Unity process instantly — managed
+    /// The browser itself runs in processes of its own, and whatever goes wrong there
+    /// the plugin survives. A crash in the plugin (<see cref="Native.File"/>) or in the
+    /// graphics driver under it still kills the whole Unity process instantly — managed
     /// try/catch can't intercept it. So instead of "catching" the crash we make it
     /// self-healing across launches, plus refuse to start on environments that are
     /// known not to support the native path. Everything here degrades to the Steam
     /// overlay browser (see <see cref="MOTDUI"/>), which works everywhere.
     ///
     /// Layers, all folded into <see cref="Allowed"/>:
-    ///   • Platform     — Windows client only (never a dedicated/headless server),
-    ///                    on a Direct3D11 device. A non-D3D11 graphics API can crash
-    ///                    the native texture interop, so it's treated like Linux/macOS:
-    ///                    no in-game browser, silent Steam-overlay fallback.
+    ///   • Platform     — Windows client only (never a dedicated/headless server).
+    ///                    Under Wine or Proton the game believes it is on Windows, but
+    ///                    WebView2 and what it draws through don't exist there: silent
+    ///                    Steam-overlay fallback, as on Linux and macOS.
     ///   • Environment  — WebView2 Runtime present (registry). Fail-open: only
     ///                    blocks when we POSITIVELY confirm it's missing, so a
     ///                    working install is never disabled on a false negative.
@@ -42,11 +42,6 @@ namespace WebsiteMOTD
         private const string WebView2ClientKey =
             @"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
-        // The native WebView's texture interop is built for Direct3D11. Any other
-        // graphics API (DX12 / Vulkan / OpenGL) can crash the native path, so a
-        // non-D3D11 device is treated exactly like an unsupported platform
-        // (Linux/macOS): no in-game browser, silent Steam-overlay fallback.
-
         // After this many consecutive crash-detections, stop auto-retrying and
         // persist the WebView off until the user re-enables it.
         private const int MaxCrashesBeforePersistentDisable = 2;
@@ -59,13 +54,13 @@ namespace WebsiteMOTD
 
         private static bool _flagWritten;              // sentinel written this session (idempotent)
         private static bool _initStartedThisSession;   // native bring-up was attempted this run
-        private static bool _notified;                 // one chat notice per session
+        private static bool _notified, _toldOfQueue;   // one chat notice of each per session
         private static bool _userForcedOn;             // /motd webview on overrides a pre-flight env block
 
         /// <summary>
         /// Master gate. True only when every layer agrees the native WebView may run.
-        /// Consulted at each native chokepoint (<see cref="MOTDWebView.PreloadNativeDLL"/>,
-        /// <see cref="MOTDUI"/> overlay, world screens). Cheap; safe to call often.
+        /// Consulted before the plugin is loaded (<see cref="Browser.Load"/>) and wherever
+        /// something would be shown. Cheap; safe to call often.
         /// </summary>
         public static bool Allowed
         {
@@ -85,7 +80,7 @@ namespace WebsiteMOTD
             get
             {
                 if (!_initialized) Initialize();
-                if (!_platformOk) return "the in-game browser isn't supported here";
+                if (!_platformOk) return "the in-game browser only works on Windows";
                 if (_envReason != null && !_userForcedOn) return _envReason;
                 if (_safeModeThisSession) return _safeModeReason;
                 if (!ClientConfig.WebViewEnabled)
@@ -103,7 +98,7 @@ namespace WebsiteMOTD
         {
             if (_initialized) return;
             _initialized = true;
-            _notified = false;
+            _notified = _toldOfQueue = false;
             _userForcedOn = false;
 
             if (Plugin.IsHeadless())
@@ -113,31 +108,13 @@ namespace WebsiteMOTD
                 return;
             }
 
-            _platformOk = MOTDWebView.IsSupportedPlatform();
-
-            // Non-D3D11 graphics APIs (DX12 / Vulkan / OpenGL) can crash the native
-            // WebView's D3D11 texture interop, so fold the check into _platformOk:
-            // a non-D3D11 device is treated exactly like an unsupported platform —
-            // no in-game browser, silent Steam-overlay fallback, no chat nag. Done
-            // BEFORE the runtime check so we don't touch the registry pointlessly.
-            if (_platformOk)
-            {
-                var gfx = SystemInfo.graphicsDeviceType;
-                if (gfx != GraphicsDeviceType.Direct3D11)
-                {
-                    _platformOk = false;
-                    Plugin.Log("WebViewGate: graphics device is " + gfx
-                        + " (not Direct3D11) — treating like an unsupported platform; pages open in the Steam overlay.");
-                }
-            }
+            _platformOk = Browser.IsSupportedPlatform;
 
             if (_platformOk)
             {
                 // Missing WebView2 Runtime is a deterministic failure on a subset of
                 // machines (Win10 / stripped installs). Block only on a positive
-                // "confirmed missing" (a bundled fixed-version runtime is detected
-                // first, so a working install is never disabled); /motd webview on
-                // can still force a retry.
+                // "confirmed missing"; /motd webview on can still force a retry.
                 if (WebView2RuntimeConfirmedMissing())
                 {
                     _envReason = "the Microsoft Edge WebView2 Runtime isn't installed — "
@@ -242,6 +219,7 @@ namespace WebsiteMOTD
         {
             try { MOTDUI.Hide(); } catch (Exception ex) { Plugin.LogError("WebViewGate: overlay teardown on quit threw: " + ex.Message); }
             try { MOTDWorldScreen.DestroyScreens(); } catch (Exception ex) { Plugin.LogError("WebViewGate: world-screen teardown on quit threw: " + ex.Message); }
+            try { Browser.Stop(); } catch (Exception ex) { Plugin.LogError("WebViewGate: ending the browser on quit threw: " + ex.Message); }
             MarkCleanShutdown();
         }
 
@@ -279,11 +257,12 @@ namespace WebsiteMOTD
         public static void OnPluginTeardown()
         {
             if (!_initialized) return;
+            try { Browser.Stop(); } catch (Exception ex) { Plugin.LogError("WebViewGate: ending the browser threw: " + ex.Message); }
             MarkCleanShutdown();
             Application.quitting -= OnApplicationQuitting;
             _initialized = false;
             _initStartedThisSession = false;
-            _notified = false;
+            _notified = _toldOfQueue = false;
             _userForcedOn = false;
         }
 
@@ -291,11 +270,21 @@ namespace WebsiteMOTD
         /// Surface the disabled reason in chat exactly once per session. Called when
         /// the player actively tries to open a page and on connect. No-op when the
         /// WebView is available or when there's nothing actionable (unsupported
-        /// platform).
+        /// platform). What they can still do with the queue is told once too, but not on
+        /// connect: the server hasn't said yet then whether it has one.
         /// </summary>
         public static void NotifyDisabledOnce(bool onConnect = false)
         {
-            if (_notified || Allowed || !_platformOk) return;
+            if (Allowed) return;
+            TellReasonOnce(onConnect);
+            if (onConnect || _toldOfQueue || !Plugin.IsQueueEnabled) return;
+            _toldOfQueue = true;
+            Plugin.LocalChat("Ctrl+F2 shows the video queue, and opens a video in the Steam browser.");
+        }
+
+        private static void TellReasonOnce(bool onConnect)
+        {
+            if (_notified || !_platformOk) return;
             // On join, only surface the "surprising" reasons — a crash safe-mode or a
             // missing runtime. Don't nag players who deliberately turned it off; they'll
             // still get told (with re-enable steps) if they actively try to open a page.
@@ -317,11 +306,8 @@ namespace WebsiteMOTD
                 ClientConfig.WebViewEnabled = false;
                 _safeModeThisSession = false; // explicit user choice, not a crash state
                 _userForcedOn = false;
-                // Route teardown through the gate path so the world-screen load state
-                // (_lastLoadedWorldUrl) is reset too — otherwise a later re-enable
-                // would spawn a fresh WebView but skip the reload and show blank.
-                try { Plugin.RefreshWorldScreens(); } catch { }
                 try { MOTDUI.Hide(); } catch { }
+                try { Plugin.RefreshWorldScreens(); } catch { }
                 Plugin.LocalChat("In-game browser turned OFF — pages will open in the Steam overlay. Type /motd webview on to re-enable.");
                 return;
             }
@@ -333,7 +319,7 @@ namespace WebsiteMOTD
                 _safeModeThisSession = false;
                 _userForcedOn = true;               // override a pre-flight env block if the user insists
                 _notified = false;
-                MOTDWebView.ResetPreloadForRetry();
+                Browser.Retry();
                 try { Plugin.RefreshWorldScreens(); } catch { }
                 Plugin.LocalChat(Allowed
                     ? "In-game browser turned ON. Open a page (Ctrl+F2 or /web) to use it."
@@ -433,10 +419,6 @@ namespace WebsiteMOTD
         {
             try
             {
-                // A fixed-version runtime shipped beside the mod doesn't register in
-                // the registry. If one is present, never report "missing" — otherwise
-                // we'd disable a perfectly working WebView.
-                if (FixedRuntimePresent()) return false;
 
                 if (HasRuntimeVersion(RegistryHive.LocalMachine, RegistryView.Registry32)) return false;
                 if (HasRuntimeVersion(RegistryHive.LocalMachine, RegistryView.Registry64)) return false;
@@ -450,28 +432,6 @@ namespace WebsiteMOTD
             }
         }
 
-        /// <summary>
-        /// True if a fixed-version WebView2 runtime is bundled next to the mod
-        /// (it ships <c>msedgewebview2.exe</c> in a runtime folder). Checked shallowly
-        /// — the DLL dir and the mod's own folder, native\x64 in each, and their
-        /// immediate subdirectories — so the bundled uBlock extension tree isn't walked.
-        /// </summary>
-        private static bool FixedRuntimePresent()
-        {
-            string dllDir = PuckCompat.AssemblyDir, modRoot = PuckCompat.ModRootDir;
-            foreach (var root in new[]
-            {
-                Path.Combine(dllDir, "native", "x64"), dllDir,
-                Path.Combine(modRoot, "native", "x64"), modRoot,
-            })
-            {
-                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
-                if (File.Exists(Path.Combine(root, "msedgewebview2.exe"))) return true;
-                foreach (var sub in Directory.GetDirectories(root))
-                    if (File.Exists(Path.Combine(sub, "msedgewebview2.exe"))) return true;
-            }
-            return false;
-        }
 
         private static bool HasRuntimeVersion(RegistryHive hive, RegistryView view)
         {

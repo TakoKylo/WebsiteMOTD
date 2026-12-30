@@ -1,6 +1,6 @@
 # Fetch latest uBlock Origin Chromium build and unpack into
 #   native/x64/extensions/ublock0/
-# so the mod's MOTDWebView.TryLoadBundledExtensions picks it up.
+# where the mod looks for its ad blocker (src/Browser/Browser.cs).
 #
 # Run from the repo root or this folder:
 #   pwsh native/fetch-ublock.ps1
@@ -14,8 +14,8 @@
 param(
   [string] $Repo = "gorhill/uBlock",
   # Asset pattern in the GitHub release. Chromium build ships as
-  # "uBlock0_<version>.chromium.zip" — that's the unpacked-extension flavor
-  # WebView2 can load via AddBrowserExtensionAsync.
+  # "uBlock0_<version>.chromium.zip": the unpacked extension that
+  # WebView2 can load.
   [string] $AssetPattern = "uBlock0_*.chromium.zip"
 )
 
@@ -49,7 +49,7 @@ Expand-Archive -Path $tmpZip -DestinationPath $tmpUnzip -Force
 $inner = Get-ChildItem -Path $tmpUnzip -Directory | Select-Object -First 1
 if (-not $inner) { throw "Unexpected zip layout: no top-level folder under $tmpUnzip" }
 if (-not (Test-Path (Join-Path $inner.FullName "manifest.json"))) {
-  throw "manifest.json missing in $($inner.FullName) — release layout changed?"
+  throw "manifest.json missing in $($inner.FullName): has the layout of the release changed?"
 }
 
 New-Item -ItemType Directory -Force -Path $extDir | Out-Null
@@ -63,6 +63,5 @@ Write-Host ""
 Write-Host "uBlock Origin $($rel.tag_name) extracted to:"
 Write-Host "  $extDir"
 Write-Host ""
-Write-Host "The mod will load it automatically on next WebView spawn. Rebuild"
-Write-Host "MOTD.csproj if you haven't already — extension support requires the"
-Write-Host "v1.1.0 native plugin (WebView.dll) and runtime ≥ Edge 119."
+Write-Host "The mod loads it with the next start of its browser. Build MOTD.csproj"
+Write-Host "again so that it goes along."

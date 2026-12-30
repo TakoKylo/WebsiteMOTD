@@ -22,9 +22,10 @@ namespace WebsiteMOTD
         private float crashedAt = float.MinValue;
 
         // Windows may stop handing out pictures without a word.
-        private const float StillSeconds = 5f;
+        private const float StillSeconds = 5f, AnswerSeconds = 2f;
         private long arrived = -1;
         private float arrivedAt;
+        private bool isAsked;
 
         /// <summary>
         /// What the page says: a word, and what goes with it.
@@ -111,7 +112,8 @@ namespace WebsiteMOTD
 
         /// <summary>
         /// While a video plays there have to be new pictures. If none come from Windows, the browser is asked for them
-        /// one by one, which takes a lot more of the processor.
+        /// one by one, which takes a lot more of the processor. But a sound has nothing to show either, nor has a video
+        /// that waits for its site. So the page has to draw something first, and only if that doesn't arrive it is Windows.
         /// </summary>
         public void ExpectPictures()
         {
@@ -120,8 +122,15 @@ namespace WebsiteMOTD
             {
                 arrived = now;
                 arrivedAt = Time.unscaledTime;
+                isAsked = false;
             }
-            else if (Time.unscaledTime - arrivedAt > StillSeconds)
+            else if (!isAsked)
+            {
+                if (Time.unscaledTime - arrivedAt < StillSeconds) return;
+                isAsked = true;
+                Run("__motd.draw()");
+            }
+            else if (Time.unscaledTime - arrivedAt > StillSeconds + AnswerSeconds)
             {
                 arrivedAt = float.MaxValue;     // once is enough
                 Native.Motd_TakeSlowRoad(id);

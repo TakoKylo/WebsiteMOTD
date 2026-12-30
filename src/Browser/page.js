@@ -113,6 +113,18 @@
     }
     style('looks', looks);
 
+    // For a game that has got no picture for a while and wonders whether that is because there is nothing new to see: a
+    // dot that nobody notices, a little darker or lighter every time.
+    let dot = null, dark = false;
+    function draw() {
+        if (!dot) {
+            dot = document.createElement('motd-dot');
+            dot.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:1px;height:1px;z-index:2147483647;pointer-events:none';
+        }
+        if (!dot.isConnected) document.documentElement.append(dot);
+        dot.style.backgroundColor = (dark = !dark) ? 'rgba(0,0,0,.02)' : 'rgba(0,0,0,.01)';
+    }
+
     // ---- where links lead ----------------------------------------------------------------------------------------
     // Whoever watches in the browser can click on things. On the stage nothing may lead away from it.
     const open = window.open;
@@ -365,7 +377,7 @@
     }
 
     const api = {
-        set, begin, end, anyVideo,
+        set, begin, end, anyVideo, draw,
         // From the server: the item is that far on, in seconds. Loose: from an old one, which only knows whole seconds.
         clock(item, seconds, loose) {
             if (!show || show.item !== item) return;

@@ -146,38 +146,8 @@ namespace WebsiteMOTD
             // Whoever starts the game with this set, as a test does, wants a profile of its own. WebView2 goes by it too.
             string given = Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
             if (!string.IsNullOrEmpty(given)) return given;
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string profile = Path.Combine(local, "WebsiteMOTD", "Browser");
-            try { if (!Directory.Exists(profile)) TakeOver(Path.Combine(local, "UnityWebView2"), profile); }
-            catch (Exception e) { Plugin.Log("Logins from before could not be taken over: " + e.Message); }
-            return profile;
-        }
-
-        /// <summary>
-        /// Until version 1.2 the mod used a folder that every game with the same browser plugin shares. Whoever was
-        /// logged in somewhere stays that way. The rest of the old folder is cache.
-        /// </summary>
-        private static void TakeOver(string old, string profile)
-        {
-            var from = new DirectoryInfo(Path.Combine(old, "EBWebView"));
-            string to = Path.Combine(profile, "EBWebView");
-            var key = new FileInfo(Path.Combine(from.FullName, "Local State"));     // what the cookies are locked with
-            if (!key.Exists) return;
-            Copy(key, Path.Combine(to, "Local State"));
-            var cookies = new DirectoryInfo(Path.Combine(from.FullName, "Default", "Network"));
-            if (cookies.Exists) foreach (var file in cookies.GetFiles("Cookies*")) Copy(file, Path.Combine(to, "Default", "Network", file.Name));
-            var storage = new DirectoryInfo(Path.Combine(from.FullName, "Default", "Local Storage", "leveldb"));
-            if (storage.Exists) foreach (var file in storage.GetFiles()) if (file.Name != "LOCK") Copy(file, Path.Combine(to, "Default", "Local Storage", "leveldb", file.Name));
-            Plugin.Log("Took the browser's logins over from " + from.FullName);
-        }
-
-        private static void Copy(FileInfo from, string to)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(to));
-            // Another program may be using it at this moment
-            using (var read = new FileStream(from.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            using (var write = File.Create(to))
-                read.CopyTo(write);
+            // Until version 1.2 it was another folder, which every game with the same browser plugin shares. That one is not ours to look into.
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WebsiteMOTD", "Browser");
         }
 
         // ---- talking to a page ----

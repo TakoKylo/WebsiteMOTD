@@ -270,7 +270,7 @@ The script pulls the latest `uBlock0_*.chromium.zip` from [gorhill/uBlock](https
 
 If the log says "The ad blocker could not be loaded", the player's WebView2 runtime is too old: they need a Windows Update or the [Evergreen Standalone runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Without uBlock the mod still skips YouTube's ads by itself.
 
-The browser keeps cookies, logins, its cache and the extension in `%LOCALAPPDATA%\WebsiteMOTD\Browser`. Until version 1.2 that was `%LOCALAPPDATA%\UnityWebView2`; logins are taken over from there the first time. Deleting the folder while the game is closed resets the browser.
+The browser keeps cookies, logins, its cache and the extension in `%LOCALAPPDATA%\WebsiteMOTD\Browser`. Until version 1.2 that was `%LOCALAPPDATA%\UnityWebView2`, which other games may use too; the mod leaves it alone. Deleting the folder while the game is closed resets the browser.
 
 ## Companion website
 

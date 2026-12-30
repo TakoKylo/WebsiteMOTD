@@ -53,8 +53,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Enumerate native\ folder contents for copying to output -->
-    <NativeContent Include="$(ProjectDir)native\**\*.*" />
+    <!-- What is in native\ goes next to the DLL, but not the script that fetches the ad blocker: only we need that. -->
+    <NativeContent Include="$(ProjectDir)native\**\*.*" Exclude="$(ProjectDir)native\*.ps1" />
     <!-- The cinema's model, light, pictures and sounds, made by tools\cinema -->
     <CinemaContent Include="$(ProjectDir)assets\cinema\*.bundle" />
   </ItemGroup>

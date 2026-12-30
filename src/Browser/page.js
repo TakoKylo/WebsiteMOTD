@@ -87,11 +87,14 @@
         [id^=google_ads],.adsbygoogle,[data-a-target=video-ad-countdown],[data-test-selector=sad-overlay],.stream-display-ad,.ad-slot,[data-testid=ad-slot]
         {display:none!important;visibility:hidden!important;height:0!important}`;
     // Nobody has a mouse in front of the screens in the world: nothing but the picture there. YouTube also puts up
-    // subtitles by itself when it finds the sound low, and nobody could take them away again.
+    // subtitles by itself when it finds the sound low, and nobody could take them away again. Its player for
+    // embedding has other things there, one of which is where to click for a pause. That one can stay unseen.
     const bare = `.ytp-caption-window-container,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-watermark,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-endscreen-content,
         .html5-endscreen,.ytp-ce-element,.ytp-cards-teaser,.ytp-cards-button,.ytp-paid-content-overlay,.iv-branding,.ytp-bezel-text-wrapper,.ytp-bezel,.ytp-doubletap-ui-legacy,
-        .ytp-tooltip,.ytp-overlay-top-left,.ytp-overlay-top-right,.ytp-large-play-button,.ytp-cued-thumbnail-overlay,.ytp-player-content.ytp-iv-player-content,.ytp-suggested-action,.ytp-spinner
-        {display:none!important}`;
+        .ytp-tooltip,.ytp-overlay-top-left,.ytp-overlay-top-right,.ytp-large-play-button,.ytp-cued-thumbnail-overlay,.ytp-player-content.ytp-iv-player-content,.ytp-suggested-action,.ytp-spinner,
+        embedded-player-video-details,ytm-slim-metadata-button-renderer,.watch-on-youtube-button,.ytFullscreenVideoRecommendationsHost
+        {display:none!important}
+        .ytPlayerControlsContainerHost>ytm-custom-control{opacity:0!important}`;
     // The whole of YouTube's page is the player there.
     const wide = `html,body{overflow:hidden!important;background:#000!important;margin:0!important;padding:0!important}
         #masthead-container,tp-yt-app-header-layout,ytd-mini-guide-renderer,#secondary,ytd-watch-metadata,#below-the-fold,ytd-comments,ytd-item-section-renderer,tp-yt-paper-dialog,ytd-popup-container{display:none!important}

@@ -22,6 +22,7 @@ palace where everyone watches the queue together (see _Cinema_ below).
   - [MOTDWorldScreen.cs](src/MOTDWorldScreen.cs) — the 3D in-world screens that play whatever the queue is showing.
   - [Browser/](src/Browser/) — the in-game browser and the queue's videos:
     - [Browser.cs](src/Browser/Browser.cs), [WebPage.cs](src/Browser/WebPage.cs), [WebPicture.cs](src/Browser/WebPicture.cs) — starting it, one page of it, and that page's picture as a texture. [Native.cs](src/Browser/Native.cs) lists the calls into the plugin.
+    - [EdgePage.cs](src/Browser/EdgePage.cs) — a page in WebView2. [SteamPage.cs](src/Browser/SteamPage.cs), [SteamBrowser.cs](src/Browser/SteamBrowser.cs) and [steam.js](src/Browser/steam.js) — one in the browser that is part of Steam.
     - [ScreenPage.cs](src/Browser/ScreenPage.cs) — the one page all screens share. The overlay can show it too ("Watch it here").
     - [QueueLink.cs](src/Browser/QueueLink.cs) — what kind of link was queued, and which of the sites' own players shows it.
     - [QueueSync.cs](src/Browser/QueueSync.cs) — the server's clock, and what players tell it.
@@ -126,6 +127,7 @@ Auto-created on clients the first time the UI settings change or a site is trust
   "opted_out": false,
   "screen_resolution_scale": 1.0,
   "webview_enabled": true,
+  "steam_browser": false,
   "webview_crash_count": 0
 }
 ```
@@ -137,6 +139,7 @@ Auto-created on clients the first time the UI settings change or a site is trust
 - **`opted_out`** — set by "Deny & opt out": no dialog on join and no in-world screens. Opening any page in the overlay clears it.
 - **`screen_resolution_scale`** (0.4–1) — how sharp the picture on the in-world screens is. 1 is 1920×1080.
 - **`webview_enabled`**, **`webview_crash_count`** — the in-game browser and its crash protection. If the game crashes in a session that used the browser, it stays off for the next one; after two crashes in a row it stays off until `/motd webview on`.
+- **`steam_browser`** — shows the pages in the browser that is part of Steam instead of WebView2. See _Steam's own browser_ below.
 
 ### Legacy migration
 
@@ -161,6 +164,23 @@ server.
 Without the browser, Ctrl+F2 brings up the queue on its own. **Watch in Steam**
 opens the video that is on, at the second where the others are.
 
+### Steam's own browser
+
+Steam brings a browser along on every system. The mod can show its pages and
+videos in that one as well, for players on Linux and macOS and for anyone
+without WebView2. It stays off until somebody asks for it, with **Try it** in the
+window that says there is no browser, or with `/motd webview steam`.
+
+**So far it has only been tried on Windows.** If you play on Linux or a Mac, please
+say whether you get a picture, sound and the keyboard.
+
+The queue, the clock and the cinema are the same as with WebView2, and the two can
+be mixed in one match. The differences:
+
+- It needs more of the processor. Steam hands every picture over in memory, where WebView2's stay on the graphics card.
+- It takes no extensions, so there is no uBlock. The mod still skips YouTube's ads by itself.
+- What a page shows from another site inside itself can't be reached. The volume and mute of the overlay have no effect on its sound.
+
 ## Using it (client)
 
 When the server's page isn't on a trusted site, a dialog asks first. **Open**
@@ -178,7 +198,7 @@ the MOTD off until you open it yourself.
 - `/fskip` or `/forceskip` — admins: skip the item that is playing.
 - `/mode cinema` — change to the cinema, `/mode public` — back to hockey. Moderators change at once, for everyone else it starts a vote. With no arg, lists the server's game modes.
 - `/sit` — in the cinema: take the nearest free seat.
-- `/motd webview on|off` — turn the in-game browser on or off. Off, pages open in the Steam overlay. With no arg, says which it is.
+- `/motd webview on|off|steam` — turn the in-game browser on or off, or use the one that is part of Steam. Off, pages open in the Steam overlay. With no arg, says which it is.
 
 ## Shared queue
 

@@ -270,8 +270,9 @@ namespace WebsiteMOTD
             }
             if (word == "stage")
             {
+                if (item != 0 && (link.Kind == null || plain)) return;      // it was still on its way when something else came up
                 onStage = true;
-                if (item != 0 && link.Kind != null && !plain) Play();
+                if (item != 0) Play();
                 return;
             }
             // From an item that is over the page may still have something to say.

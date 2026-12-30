@@ -80,5 +80,10 @@
         e.preventDefault();
         go(link.href);
     });
+
+    // Nobody sees what a page asks ("Really delete it?"), so the answer is no, as it is in Windows' browser. The game
+    // itself tells Steam yes, which is meant for "Leave this page?".
+    window.confirm = () => false;
+    window.prompt = () => null;
     touch();
 })();

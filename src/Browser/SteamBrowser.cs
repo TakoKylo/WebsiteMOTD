@@ -119,7 +119,7 @@ namespace WebsiteMOTD
             // These have to be answered, or the page waits for ever.
             On<HTML_StartRequest_t>(it => With(it.unBrowserHandle, _ => SteamHTMLSurface.AllowStartRequest(it.unBrowserHandle, true)));
             On<HTML_JSAlert_t>(it => With(it.unBrowserHandle, _ => SteamHTMLSurface.JSDialogResponse(it.unBrowserHandle, true)));
-            On<HTML_JSConfirm_t>(it => With(it.unBrowserHandle, _ => SteamHTMLSurface.JSDialogResponse(it.unBrowserHandle, true)));
+            On<HTML_JSConfirm_t>(it => With(it.unBrowserHandle, _ => SteamHTMLSurface.JSDialogResponse(it.unBrowserHandle, true)));     // "Leave this page?": see steam.js
             On<HTML_FileOpenDialog_t>(it => With(it.unBrowserHandle, _ => SteamHTMLSurface.FileLoadDialogResponse(it.unBrowserHandle, IntPtr.Zero)));
         }
 

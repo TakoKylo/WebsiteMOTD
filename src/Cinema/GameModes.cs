@@ -43,9 +43,6 @@ namespace WebsiteMOTD
 
         private static readonly Dictionary<string, object> Ours = new Dictionary<string, object>();
 
-        /// <summary>True while one mode is taking over from another, and the players stay.</summary>
-        public static bool IsSwitching { get; private set; }
-
         private static IDictionary Map(GameModeManager manager) => (IDictionary)MapField.GetValue(manager);
 
         public static IEnumerable<string> Names => Manager ? Map(Manager).Keys.Cast<string>() : Enumerable.Empty<string>();
@@ -106,21 +103,13 @@ namespace WebsiteMOTD
             // would start it in the mode that is off by then.
             foreach (var vote in VoteRegistry.Votes.Select(vote => vote.Name.ToString()).Distinct().ToList()) Votes.Server_CancelVotes(vote);
             game.Server_StopSlowMotion();
-            IsSwitching = true;
-            try
-            {
-                DisableMethod.Invoke(Manager, null);
-                // The next mode only sets itself up when the phase changes, and it also starts in warmup.
-                game.Server_SetGameState(GamePhase.None, 0, 1, 0, 0, false);
-                // The game reads the mode's name from here when it records a match.
-                server.ServerConfig.gameMode = name;
-                SelectMethod.Invoke(Manager, new object[] { name });
-                EnableMethod.Invoke(Manager, null);
-            }
-            finally
-            {
-                IsSwitching = false;
-            }
+            DisableMethod.Invoke(Manager, null);
+            // The next mode only sets itself up when the phase changes, and it also starts in warmup.
+            game.Server_SetGameState(GamePhase.None, 0, 1, 0, 0, false);
+            // The game reads the mode's name from here when it records a match.
+            server.ServerConfig.gameMode = name;
+            SelectMethod.Invoke(Manager, new object[] { name });
+            EnableMethod.Invoke(Manager, null);
             Plugin.Log("Game mode changed from " + (previous ?? "none") + " to " + name + ".");
             return true;
         }

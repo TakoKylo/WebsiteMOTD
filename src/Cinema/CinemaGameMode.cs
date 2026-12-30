@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace WebsiteMOTD
@@ -90,14 +91,16 @@ namespace WebsiteMOTD
             listener.Dispose();
             listener = null;
             Passing.Stop();
-            // The next mode puts up its own, with sticks. When the server is closing they go with it.
-            foreach (var player in guests.Keys.ToList())
-                if (GameModes.IsSwitching) TakeAway(player);
+            // The next mode wouldn't see these bodies without sticks, and would put up a second one for everybody. It may
+            // be another mod's /mode that switches, so go by whether the server goes on. Once it has closed they are gone.
+            bool goesOn = NetworkManager.Singleton && NetworkManager.Singleton.IsListening;
+            if (goesOn)
+                foreach (var player in guests.Keys.ToList()) TakeAway(player);
             guests.Clear();
             CinemaShell.Leave(this);
             CinemaSnacks.ServerStop();
             CinemaPlay.ServerStop();
-            if (GameModes.IsSwitching)
+            if (goesOn)
                 foreach (var player in PlayerRegistry.GetPlayers())
                     if (player.IsSpectatorCameraSpawned) player.Server_SpawnSpectatorCamera(Vector3.zero, Quaternion.identity);
             Cinema.ServerTurn(false);
